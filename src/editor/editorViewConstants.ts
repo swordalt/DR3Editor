@@ -33,6 +33,13 @@ export const AUDIO_SCROLL_SEEK_DEBOUNCE_MS = 80;
 // How far the media element may sit from the position we asked for before we treat the seek as
 // having failed rather than as normal start-up latency.
 export const AUDIO_SEEK_MISMATCH_TOLERANCE_SECONDS = 0.25;
+// A seek to 0 is the one seek target that needs no page search and no sample discard: it is the
+// start of the stream, so the decoder lands there exactly and in a known state. Every other
+// target can leave a compressed stream sounding from the page boundary at or before it while the
+// element reports the target itself. Routing an untrusted seek through 0 first is what makes the
+// landing trustworthy, and this is the target below which that reset is pointless because we are
+// already seeking to (or near) the start.
+export const AUDIO_DECODER_RESET_MIN_TARGET_SECONDS = 0.05;
 // Resuming anchors the editor clock to one reading of the media element, and that first reading
 // is the least trustworthy one: the element's reported position lags and quantizes for a few
 // hundred ms after play(). Hitsounds ride the editor clock, so the error in that reading becomes

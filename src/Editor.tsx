@@ -58,6 +58,7 @@ import {
   AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS,
   AUDIO_SEEK_TIMEOUT_MS,
   AUDIO_SCROLL_SEEK_DEBOUNCE_MS,
+  AUDIO_DECODER_RESET_MIN_TARGET_SECONDS,
   AUDIO_SEEK_MISMATCH_TOLERANCE_SECONDS,
   PLAYBACK_SYNC_VERIFY_INTERVAL_MS,
   PLAYBACK_SYNC_VERIFY_SAMPLES,
@@ -810,6 +811,10 @@ export default function Editor({
   // Latest media-element seek target from timeline scrubbing, applied once the gesture settles.
   const pendingAudioSeekMediaTimeRef = useRef<number | null>(null);
   const pendingAudioSeekTimeoutRef = useRef<number>();
+  // Whether the element's position is one we have actually confirmed, as opposed to one it merely
+  // reports. Cleared by every plain seek, set only by a landing we verified after a decoder reset.
+  // seekAudioToChartTime is the only thing that sets it true; see the comment there.
+  const isAudioPositionTrustedRef = useRef(false);
   const playbackSyncVerifyTimeoutRef = useRef<number>();
   const playbackSyncVerifyRequestIdRef = useRef(0);
   // Where the song and the chart both stood when playback last settled. Every sync check measures
@@ -1091,7 +1096,8 @@ export default function Editor({
 
     const playbackTime = getPlaybackTimeFromClock(audio, offsetInSeconds);
     audioSeekRequestIdRef.current += 1;
-    audio.currentTime = getMediaTimeFromPlaybackTime(playbackTime, offsetInSeconds);
+    isAudioPositionTrustedRef.current = false;
+    audio.currentTime = getChartAnchoredMediaTime(playbackTime);
     anchorPlaybackClock(playbackTime);
   }, [audioCalibrationMs, offsetInSeconds]);
 
@@ -1102,6 +1108,9 @@ export default function Editor({
   const handleAudioLoadedMetadata = useCallback((audio: HTMLAudioElement) => {
     setDuration(getValidAudioDuration(audio.duration));
     applyAudioPlaybackSpeed(audio, stateRef.current.playbackSpeed);
+    // A freshly loaded element sits at 0, which is an exact position -- but a replaced song is a
+    // different stream, so nothing we confirmed about the previous one carries over.
+    isAudioPositionTrustedRef.current = true;
   }, []);
 
   const stateRef = useRef<EditorRuntimeState>({
@@ -1488,10 +1497,8 @@ export default function Editor({
     scheduledHitSoundKeysRef.current.clear();
 
     if (audioRef.current) {
-      audioRef.current.currentTime = getMediaTimeFromPlaybackTime(
-        startTime,
-        offsetInSeconds,
-      );
+      isAudioPositionTrustedRef.current = false;
+      audioRef.current.currentTime = getChartAnchoredMediaTime(startTime);
     }
 
     if (timeDisplayRef.current) {
@@ -2909,6 +2916,7 @@ export default function Editor({
       }
 
       cancelPendingAudioSeek();
+      isAudioPositionTrustedRef.current = false;
       audio.currentTime = mediaTargetTime;
 
       if (stateRef.current.isPlaying && !audio.seeking) {
@@ -2975,10 +2983,7 @@ export default function Editor({
     clearPlayTimeout();
     stopHitsounds();
 
-    await seekAudioToTime(
-      audio,
-      getMediaTimeFromPlaybackTime(seekTime, offsetInSeconds),
-    );
+    await seekAudioToChartTime(audio, seekTime, { forceDecoderReset: true });
 
     if (playRequestIdRef.current !== playRequestId) {
       return;
@@ -3385,6 +3390,9 @@ export default function Editor({
       audioSeekRequestIdRef.current += 1;
 
       if (audioStartTime < 0) {
+        // Seeking to 0 needs no page search and no discard, so this one lands exactly and
+        // leaves the decoder in a known state -- the lead-in gets the reset for free.
+        isAudioPositionTrustedRef.current = true;
         audio.currentTime = 0;
         playTimeoutRef.current = window.setTimeout(() => {
           playTimeoutRef.current = undefined;
@@ -3394,10 +3402,8 @@ export default function Editor({
           }
         }, (-audioStartTime / nextSpeed) * 1000);
       } else {
-        audio.currentTime = getMediaTimeFromPlaybackTime(
-          playbackTime,
-          offsetInSeconds,
-        );
+        isAudioPositionTrustedRef.current = false;
+        audio.currentTime = getChartAnchoredMediaTime(playbackTime);
         audio.play().catch(() => {});
       }
     }
@@ -3441,6 +3447,7 @@ export default function Editor({
     };
 
     audio.addEventListener('seeked', confirmSeekLanding);
+    isAudioPositionTrustedRef.current = false;
     audio.currentTime = mediaTime;
   };
 
@@ -3482,6 +3489,7 @@ export default function Editor({
 
     cancelPendingAudioSeek();
     audioSeekRequestIdRef.current += 1;
+    isAudioPositionTrustedRef.current = false;
     audio.currentTime = intendedMediaTime;
     return true;
   };
@@ -3528,6 +3536,71 @@ export default function Editor({
     }
   });
 
+  // The canonical answer to "where in the song is this chart position", derived from the start of
+  // the chart every single time rather than carried forward. The chart position is round-tripped
+  // through the BPM map so it is the position the grid actually defines at that point -- BPM
+  // changes and time signatures included -- and only then are the chart's own #OFFSET= and the
+  // user's device calibration taken off to get a media position. Nothing downstream is allowed to
+  // do this arithmetic itself, so a clock that has drifted can never seed the next seek's target.
+  const getChartAnchoredMediaTime = (chartTime: number) => {
+    const timedChanges = timedBpmChangesRef.current;
+    const chartSecondsFromStart = getTimeAtBeat(
+      getBeatAtTime(Math.max(0, chartTime), timedChanges),
+      timedChanges,
+    );
+
+    return getMediaTimeFromPlaybackTime(
+      chartSecondsFromStart,
+      getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current),
+    );
+  };
+
+  // Put the song at a chart position and be sure it actually got there.
+  //
+  // A plain mid-stream seek into a compressed stream is not trustworthy: the decoder resolves the
+  // target to the page boundary at or before it and can go on emitting audio from that boundary
+  // while the element reports the exact time that was requested. Every readout in this file is
+  // then correct and the speakers are still wrong, which is why no amount of comparing
+  // audio.currentTime against the clock ever caught this, and why re-seeking or dragging to the
+  // very start has been the only repeatable fix: 0 is the one target that needs no page search
+  // and no sample discard, so landing there leaves the decoder in a known-exact state.
+  //
+  // So: when the element's position is not one we have confirmed, go to 0 first and seek forward
+  // from there. The reset is skipped while the element is sounding, because it would be audible
+  // and a playing element is already being tracked by the drift monitor.
+  const seekAudioToChartTime = async (
+    audio: HTMLAudioElement,
+    chartTime: number,
+    { forceDecoderReset = false }: { forceDecoderReset?: boolean } = {},
+  ) => {
+    const mediaTime = getChartAnchoredMediaTime(chartTime);
+    const shouldResetDecoder = (forceDecoderReset || !isAudioPositionTrustedRef.current)
+      && audio.paused
+      && mediaTime > AUDIO_DECODER_RESET_MIN_TARGET_SECONDS;
+
+    if (shouldResetDecoder) {
+      isAudioPositionTrustedRef.current = false;
+      await seekAudioToTime(audio, 0);
+    }
+
+    await seekAudioToTime(audio, mediaTime);
+
+    // Only a landing we just watched settle counts. Anything else leaves the flag false so the
+    // next resume pays for a reset rather than trusting a number we cannot stand behind.
+    isAudioPositionTrustedRef.current =
+      Math.abs(audio.currentTime - mediaTime) <= AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS;
+
+    return mediaTime;
+  };
+
+  // Scroll and scrub land here. They fire constantly, so they keep the cheap debounced seek, but
+  // they are exactly the plain mid-stream seeks described above -- so they give up the trust flag
+  // and the next resume re-establishes the position properly.
+  const queueAudioSeekToChartTime = (chartTime: number) => {
+    isAudioPositionTrustedRef.current = false;
+    queueAudioSeek(getChartAnchoredMediaTime(chartTime));
+  };
+
   const loopPlaybackToBeginning = useCallback(async () => {
     const audio = audioRef.current;
     if (!audio || !projectData || isLoopingPlaybackRef.current) return;
@@ -3571,6 +3644,7 @@ export default function Editor({
       audio.pause();
       cancelPendingAudioSeek();
       audioSeekRequestIdRef.current += 1;
+      isAudioPositionTrustedRef.current = true;
       audio.currentTime = 0;
       playTimeoutRef.current = window.setTimeout(() => {
         playTimeoutRef.current = undefined;
@@ -3594,10 +3668,7 @@ export default function Editor({
       return;
     }
 
-    await seekAudioToTime(
-      audio,
-      getMediaTimeFromPlaybackTime(loopStartTime, offsetInSeconds),
-    );
+    await seekAudioToChartTime(audio, loopStartTime, { forceDecoderReset: true });
     if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying) {
       await audio.play().catch(() => {});
       if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying) {
@@ -3642,10 +3713,7 @@ export default function Editor({
       stateRef.current.isPlaybackClockPending = false;
       lastPlayedTimeRef.current = snappedTime;
       hitSoundCursorRef.current = findHitSoundCursor(snappedTime);
-      queueAudioSeek(getMediaTimeFromPlaybackTime(
-        snappedTime,
-        offsetInSeconds,
-      ));
+      queueAudioSeekToChartTime(snappedTime);
       if (timeDisplayRef.current) {
         timeDisplayRef.current.textContent = formatTimelineMeasureProgress(snappedTime);
       }
@@ -3686,6 +3754,7 @@ export default function Editor({
           audioRef.current.pause();
           cancelPendingAudioSeek();
           audioSeekRequestIdRef.current += 1;
+          isAudioPositionTrustedRef.current = true;
           audioRef.current.currentTime = 0;
           const audioDelaySeconds = -audioStartTime / stateRef.current.playbackSpeed;
           playTimeoutRef.current = window.setTimeout(() => {
@@ -3707,10 +3776,7 @@ export default function Editor({
             }
           }, audioDelaySeconds * 1000);
         } else {
-          await seekAudioToTime(
-            audioRef.current,
-            getMediaTimeFromPlaybackTime(playbackStartTime, offsetInSeconds),
-          );
+          await seekAudioToChartTime(audioRef.current, playbackStartTime, { forceDecoderReset: true });
           if (playRequestIdRef.current !== playRequestId) {
             return;
           }
@@ -3726,10 +3792,7 @@ export default function Editor({
         }
       } else {
         // Advance music: Start music early
-        await seekAudioToTime(
-          audioRef.current,
-          getMediaTimeFromPlaybackTime(playbackStartTime, offsetInSeconds),
-        );
+        await seekAudioToChartTime(audioRef.current, playbackStartTime, { forceDecoderReset: true });
         if (playRequestIdRef.current !== playRequestId) {
           return;
         }
@@ -7263,11 +7326,7 @@ export default function Editor({
     // the scheduled-key bookkeeping, or they keep sounding against the new song position.
     resetHitSoundScheduler(clampedTime, true);
     if (audioRef.current) {
-      const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
-      queueAudioSeek(getMediaTimeFromPlaybackTime(
-        clampedTime,
-        offsetInSeconds,
-      ));
+      queueAudioSeekToChartTime(clampedTime);
     }
     if (timeDisplayRef.current) {
       timeDisplayRef.current.textContent = formatTimelineMeasureProgress(clampedTime);
@@ -9268,11 +9327,7 @@ export default function Editor({
     resetHitSoundScheduler(clampedTime, true);
 
     if (audioRef.current) {
-      const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
-      queueAudioSeek(getMediaTimeFromPlaybackTime(
-        clampedTime,
-        offsetInSeconds,
-      ));
+      queueAudioSeekToChartTime(clampedTime);
     }
 
     if (timeDisplayRef.current) {
