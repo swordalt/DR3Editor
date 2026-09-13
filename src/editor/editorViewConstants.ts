@@ -2,11 +2,27 @@ import type { SelectionType } from './editorSettings';
 import type { CurveEasingFamily, CurveEasingId, CurveEasingType } from './editorLocalTypes';
 import { translations } from '../lang';
 
-export const HIT_SOUND_LOOKAHEAD_SECONDS = 0.12;
+// Hitsounds are scheduled this far ahead on the hitsound AudioContext. playHitSound subtracts the
+// context's own output latency from every start time so a sound lands in the speakers when the
+// chart says it should, so the lookahead has to leave room for that subtraction: it must stay at
+// least 2x the worst output latency we expect to see (~0.15s on a laggy output path), otherwise
+// the subtraction clamps at zero and the correction silently stops applying.
+export const HIT_SOUND_LOOKAHEAD_SECONDS = 0.3;
 export const HIT_SOUND_JUMP_TOLERANCE_SECONDS = 0.25;
 export const PAUSED_TIMELINE_RENDER_DURATION_MS = 120;
 export const AUDIO_CLOCK_HANDOFF_DELAY_MS = 200;
-export const AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS = 0.05;
+// The three playback-sync tolerances below are one ladder, not three independent numbers, and
+// they must stay ordered PLAYBACK_SYNC_TOLERANCE <= MONITOR_TOLERANCE <= AUDIO_CLOCK_SYNC:
+//   - PLAYBACK_SYNC_TOLERANCE_SECONDS (0.008) is the tightest, because the resume check has a
+//     median over 8 samples of a settled element behind it and can afford to trust a small number.
+//   - PLAYBACK_SYNC_MONITOR_TOLERANCE_SECONDS (0.012) is the sustained-drift threshold during
+//     ongoing playback, over a 5-sample median.
+//   - This one is the single-reading threshold: what one uncorroborated comparison has to exceed
+//     before the clock is re-anchored on it. It sits at the same 0.012 as the monitor's sustained
+//     figure rather than above it, because the old 0.05 was more than half a 1/16 note at 180 BPM
+//     and left audible error sitting under every corrector in the file. It is not tighter than the
+//     monitor's number because a lone reading of a media element jitters and would thrash.
+export const AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS = 0.012;
 // A blob-backed media element settles a seek in a few frames. The old 10s ceiling meant a seek
 // that never reported 'seeked' blocked playback start for ten seconds instead of falling through.
 export const AUDIO_SEEK_TIMEOUT_MS = 1500;

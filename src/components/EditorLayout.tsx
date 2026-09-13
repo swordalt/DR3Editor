@@ -64,6 +64,7 @@ export default function EditorLayout(props: any) {
     selectionType,
     statisticsRefreshRate,
     musicVolume,
+    audioCalibrationMs,
     tapSoundVolume,
     flickSoundVolume,
     isPreviewSpritesEnabled,
@@ -93,6 +94,7 @@ export default function EditorLayout(props: any) {
     setSelectionType,
     setStatisticsRefreshRate,
     setMusicVolume,
+    setAudioCalibrationMs,
     setTapSoundVolume,
     setFlickSoundVolume,
     setIsPreviewSpritesEnabled,
@@ -146,6 +148,9 @@ export default function EditorLayout(props: any) {
     exportChartData,
     fps,
     renderedObjects,
+    isDevModeEnabled,
+    devStatsRefs,
+    onToggleDevMode,
     onPerformanceStatsMouseEnter,
     onPerformanceStatsMouseLeave,
     leftSidebarProps,
@@ -319,6 +324,7 @@ export default function EditorLayout(props: any) {
         selectionType={selectionType}
         statisticsRefreshRate={statisticsRefreshRate}
         musicVolume={musicVolume}
+        audioCalibrationMs={audioCalibrationMs}
         tapSoundVolume={tapSoundVolume}
         flickSoundVolume={flickSoundVolume}
         setIsExitWarningOpen={setIsExitWarningOpen}
@@ -341,8 +347,11 @@ export default function EditorLayout(props: any) {
         setSelectionType={setSelectionType}
         setStatisticsRefreshRate={setStatisticsRefreshRate}
         setMusicVolume={setMusicVolume}
+        setAudioCalibrationMs={setAudioCalibrationMs}
         setTapSoundVolume={setTapSoundVolume}
         setFlickSoundVolume={setFlickSoundVolume}
+        isDevModeEnabled={isDevModeEnabled}
+        onToggleDevMode={onToggleDevMode}
         onBack={onBack}
       />
 
@@ -405,6 +414,8 @@ export default function EditorLayout(props: any) {
           fps={fps}
           renderedObjects={renderedObjects}
           isBackdropBlurDisabled={isBackdropBlurDisabled}
+          isDevModeEnabled={isDevModeEnabled}
+          devStatsRefs={devStatsRefs}
           onMouseEnter={onPerformanceStatsMouseEnter}
           onMouseLeave={onPerformanceStatsMouseLeave}
         />

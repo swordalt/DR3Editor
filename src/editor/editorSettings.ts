@@ -8,6 +8,14 @@ export const STATISTICS_REFRESH_RATE_OPTIONS = ['15fps', '30fps', '60fps', 'max'
 export const SELECTION_TYPE_OPTIONS = ['window', 'crossing'] as const;
 export const PREVIEW_DISPLAY_MODE_OPTIONS = ['2d', '3d'] as const;
 export const DEFAULT_PREVIEW_3D_TILT_DEGREES = 23.4;
+// Per-user compensation for the latency of whatever the audio actually comes out of. Nothing in
+// the editor can measure that -- once the avoidable in-app latency is gone, what is left is the
+// device, the driver and, on Bluetooth, 150-300ms of codec buffering -- so the user calibrates
+// it by ear. Positive means "the sound reaches me late", so the song is played that much earlier
+// against the chart. Stored per user rather than per project: it describes the listener's
+// hardware, not the song, and must never leak into an exported chart's #OFFSET=.
+export const MIN_AUDIO_CALIBRATION_MS = -500;
+export const MAX_AUDIO_CALIBRATION_MS = 500;
 export const MIN_PREVIEW_3D_TILT_DEGREES = 12;
 export const MAX_PREVIEW_3D_TILT_DEGREES = 32;
 
@@ -45,6 +53,7 @@ export interface EditorSettings {
   isPreviewNoteAppearModeEnabled: boolean;
   previewDisplayMode: PreviewDisplayMode;
   preview3DTiltDegrees: number;
+  audioCalibrationMs: number;
 }
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
@@ -77,6 +86,7 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   isPreviewNoteAppearModeEnabled: true,
   previewDisplayMode: '2d',
   preview3DTiltDegrees: DEFAULT_PREVIEW_3D_TILT_DEGREES,
+  audioCalibrationMs: 0,
 };
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => (
@@ -85,6 +95,19 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> => (
 
 const isValidVolume = (value: unknown): value is number => (
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 2
+);
+
+// Music plays through the element's own volume rather than a gain node (see Editor.tsx), and
+// HTMLMediaElement.volume is 0..1, so music cannot be boosted the way the hitsounds can.
+const isValidMusicVolume = (value: unknown): value is number => (
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
+);
+
+const isValidAudioCalibrationMs = (value: unknown): value is number => (
+  typeof value === 'number'
+  && Number.isFinite(value)
+  && value >= MIN_AUDIO_CALIBRATION_MS
+  && value <= MAX_AUDIO_CALIBRATION_MS
 );
 
 const isValidGridZoom = (value: unknown): value is number => (
@@ -182,9 +205,11 @@ export const loadEditorSettings = (): EditorSettings => {
       statisticsRefreshRate: isValidStatisticsRefreshRate(parsedSettings.statisticsRefreshRate)
         ? parsedSettings.statisticsRefreshRate
         : DEFAULT_EDITOR_SETTINGS.statisticsRefreshRate,
-      musicVolume: isValidVolume(parsedSettings.musicVolume)
+      musicVolume: isValidMusicVolume(parsedSettings.musicVolume)
         ? parsedSettings.musicVolume
-        : DEFAULT_EDITOR_SETTINGS.musicVolume,
+        : Math.min(1, Math.max(0, isValidVolume(parsedSettings.musicVolume)
+          ? parsedSettings.musicVolume
+          : DEFAULT_EDITOR_SETTINGS.musicVolume)),
       tapSoundVolume: isValidVolume(parsedSettings.tapSoundVolume)
         ? parsedSettings.tapSoundVolume
         : DEFAULT_EDITOR_SETTINGS.tapSoundVolume,
@@ -233,6 +258,9 @@ export const loadEditorSettings = (): EditorSettings => {
       preview3DTiltDegrees: isValidPreview3DTiltDegrees(parsedSettings.preview3DTiltDegrees)
         ? parsedSettings.preview3DTiltDegrees
         : DEFAULT_EDITOR_SETTINGS.preview3DTiltDegrees,
+      audioCalibrationMs: isValidAudioCalibrationMs(parsedSettings.audioCalibrationMs)
+        ? parsedSettings.audioCalibrationMs
+        : DEFAULT_EDITOR_SETTINGS.audioCalibrationMs,
     };
   } catch {
     return DEFAULT_EDITOR_SETTINGS;

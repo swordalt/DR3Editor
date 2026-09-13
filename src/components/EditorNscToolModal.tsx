@@ -5,7 +5,6 @@ import { isOfficialNoteSpeedLockedType, NOTE_TYPES, UNKNOWN_NOTE_TYPE } from '..
 import {
   getMediaTimeFromPlaybackTime,
   getPlaybackTimeFromMediaTime,
-  type AudioTimingCorrection,
 } from '../editor/audioTiming';
 import { SOUND_URLS } from '../editor/editorAudioAssets';
 import { APPEAR_MODE_P_NSC } from '../editor/editorViewConstants';
@@ -58,7 +57,6 @@ interface EditorNscToolModalProps {
   isAnimationDisabled: boolean;
   playbackAudioUrl: string;
   chartOffset: string | number;
-  audioTimingCorrection: AudioTimingCorrection;
   musicVolume: number;
   tapSoundVolume: number;
   getTimeFromTimepos: (timepos: number) => number;
@@ -397,7 +395,6 @@ export default function EditorNscToolModal({
   isAnimationDisabled,
   playbackAudioUrl,
   chartOffset,
-  audioTimingCorrection,
   musicVolume,
   tapSoundVolume,
   getTimeFromTimepos,
@@ -572,12 +569,11 @@ export default function EditorNscToolModal({
       audio.currentTime = getMediaTimeFromPlaybackTime(
         playbackChartTime,
         normalizedChartOffsetSeconds,
-        audioTimingCorrection,
       );
     };
 
     if (audio && canPlayPreviewAudio) {
-      audio.volume = musicVolume;
+      audio.volume = Math.min(1, Math.max(0, musicVolume));
       audio.playbackRate = 1;
       seekPreviewAudio(initialPreviewProgress);
       void audio.play().catch(() => {
@@ -603,7 +599,7 @@ export default function EditorNscToolModal({
       const rawElapsed = Math.max(0, now - startTime);
       const fallbackRawProgress = rawElapsed / durationMs;
       const audioPlaybackTime = canPlayPreviewAudio && audio && !audio.paused
-        ? getPlaybackTimeFromMediaTime(audio.currentTime, normalizedChartOffsetSeconds, audioTimingCorrection)
+        ? getPlaybackTimeFromMediaTime(audio.currentTime, normalizedChartOffsetSeconds)
         : null;
       const rawProgress = audioPlaybackTime !== null
         ? (audioPlaybackTime - previewStartChartTime) / previewPlaybackSeconds
@@ -645,8 +641,7 @@ export default function EditorNscToolModal({
       audio?.pause();
     };
   }, [
-    audioTimingCorrection,
-    chartOffset,
+      chartOffset,
     isPreviewLooping,
     isPreviewPlaying,
     isSelectedNoteNscCompatible,

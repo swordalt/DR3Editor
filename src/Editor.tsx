@@ -12,14 +12,8 @@ import { convertAudioFileToOgg, isOggAudioFile } from './utils/audioOggConversio
 import { buildLevelText, parseValidatedLevelText } from './utils/levelFormat';
 import { applyAudioPlaybackSpeed } from './editor/audioPlayback';
 import {
-  DEFAULT_AUDIO_TIMING_CORRECTION,
-  getCorrectedAudioDuration,
-  getInitialAudioTimingCorrection,
   getMediaTimeFromPlaybackTime,
   getPlaybackTimeFromMediaTime,
-  isMp3AudioFile,
-  readAudioTimingCorrection,
-  type AudioTimingCorrection,
 } from './editor/audioTiming';
 import {
   MAX_OPERATION_HISTORY_ENTRIES,
@@ -35,7 +29,9 @@ import {
   operationCategoryStyles,
 } from './editor/editorHistory';
 import {
+  MAX_AUDIO_CALIBRATION_MS,
   MAX_PIXELS_PER_BEAT,
+  MIN_AUDIO_CALIBRATION_MS,
   MIN_PIXELS_PER_BEAT,
   type PreviewDisplayMode,
   type SelectionType,
@@ -44,6 +40,7 @@ import {
   loadEditorSettings,
   saveEditorSettings,
 } from './editor/editorSettings';
+import { getDevMode, setDevMode, subscribeToDevMode } from './editor/editorDevMode';
 import { buildNoteRenderIndex, findFirstNoteBeatEntryIndexAfter, getHoldConnectorSegmentsInRange, getNoteBeatEntriesInRange, getNoteBeatEntriesInViewport, getNoteBeatEntryCountBeforeBeat } from './editor/noteRenderIndex';
 import { findChartIssues, type ChartIssue } from './editor/chartIssues';
 import { stripInputWhitespace } from './utils/inputSanitization';
@@ -126,7 +123,7 @@ import {
   getSpeedDistanceAtTimepos,
   parsePreviewNoteSpeed,
 } from './editor/previewPlayback';
-import { SOUND_URLS, getHitSoundVolume, musicAudioGraphs, type MusicAudioGraph } from './editor/editorAudioAssets';
+import { SOUND_URLS, getHitSoundVolume } from './editor/editorAudioAssets';
 import { formatByteSize } from './editor/editorFileHelpers';
 import { getMirroredNoteLane } from './editor/editorNoteTransforms';
 import { buildChartProjectFiles, type ChartProjectFileDetails, type ChartProjectFileEntry } from './editor/chartProjectFiles';
@@ -185,6 +182,15 @@ const getOffsetInSeconds = (offset: string | number) => {
   const parsedOffset = parseFloat(offset.toString());
   return Number.isFinite(parsedOffset) ? parsedOffset / 1000 : 0;
 };
+
+// The chart's own #OFFSET= plus the user's device-latency calibration. Everything that converts
+// between chart time and media time goes through this, so the two are applied together and in
+// one place; only the chart half is ever exported. A positive calibration means the user hears
+// the sound late, so the song has to run that much earlier against the chart -- which is exactly
+// what adding to the offset does, since media time = chart time - offset.
+const getCalibratedOffsetInSeconds = (offset: string | number, calibrationMs: number) => (
+  getOffsetInSeconds(offset) + (Number.isFinite(calibrationMs) ? calibrationMs / 1000 : 0)
+);
 
 const getValidAudioDuration = (duration: number) => (
   Number.isFinite(duration) && duration > 0 ? duration : 0
@@ -545,6 +551,7 @@ export default function Editor({
   const [isPreviewNoteAppearModeEnabled, setIsPreviewNoteAppearModeEnabled] = useState(initialEditorSettings.isPreviewNoteAppearModeEnabled);
   const [previewDisplayMode, setPreviewDisplayMode] = useState<PreviewDisplayMode>(initialEditorSettings.previewDisplayMode);
   const [preview3DTiltDegrees, setPreview3DTiltDegrees] = useState(initialEditorSettings.preview3DTiltDegrees);
+  const [audioCalibrationMs, setAudioCalibrationMs] = useState(initialEditorSettings.audioCalibrationMs);
   const [activeLeftPanel, setActiveLeftPanel] = useState<ActiveLeftPanel>('main');
   const [isNscToolOpen, setIsNscToolOpen] = useState(false);
   const [isNoteMultiEditOpen, setIsNoteMultiEditOpen] = useState(false);
@@ -696,6 +703,7 @@ export default function Editor({
       isPreviewNoteAppearModeEnabled,
       previewDisplayMode,
       preview3DTiltDegrees,
+      audioCalibrationMs,
     });
   }, [
     language,
@@ -726,6 +734,7 @@ export default function Editor({
     isPreviewNoteAppearModeEnabled,
     previewDisplayMode,
     preview3DTiltDegrees,
+    audioCalibrationMs,
   ]);
 
   useEffect(() => {
@@ -745,22 +754,32 @@ export default function Editor({
   const [liveStatsTime, setLiveStatsTime] = useState(0);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [duration, setDuration] = useState(() => getValidAudioDuration(initialProjectData?.audioDuration ?? 0));
-  const [audioTimingCorrection, setAudioTimingCorrection] = useState<AudioTimingCorrection>(DEFAULT_AUDIO_TIMING_CORRECTION);
   const [playbackAudioUrl, setPlaybackAudioUrl] = useState(initialProjectData?.audioUrl ?? '');
   const [fps, setFps] = useState(0);
   const [renderedObjects, setRenderedObjects] = useState(0);
+  const [isDevModeEnabled, setIsDevModeEnabled] = useState(getDevMode);
+  const isDevModeEnabledRef = useRef(isDevModeEnabled);
+  isDevModeEnabledRef.current = isDevModeEnabled;
+  const devStatsRefs = {
+    chartTime: useRef<HTMLSpanElement>(null),
+    measure: useRef<HTMLSpanElement>(null),
+    mediaTime: useRef<HTMLSpanElement>(null),
+    syncDrift: useRef<HTMLSpanElement>(null),
+    playbackSpeed: useRef<HTMLSpanElement>(null),
+    audioOffset: useRef<HTMLSpanElement>(null),
+  };
   const [isFpsCounterHovered, setIsFpsCounterHovered] = useState(false);
   const [isPausedTimelineRendering, setIsPausedTimelineRendering] = useState(false);
   const [previewNoteSpriteLoadVersion, setPreviewNoteSpriteLoadVersion] = useState(0);
   const effectiveGridZoom = isPreviewMode ? 0 : gridZoom;
-  const offsetInSeconds = getOffsetInSeconds(offset);
+  // Read through a ref by the many callbacks that derive the offset themselves, so changing the
+  // calibration mid-session takes effect on the next clock read rather than waiting for every
+  // playback callback to be rebuilt.
+  const audioCalibrationMsRef = useRef(audioCalibrationMs);
+  const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMs);
   const audioTimelineDuration = duration > 0 ? Math.max(duration, duration + offsetInSeconds) : 0;
   
   const audioRef = useRef<HTMLAudioElement>(null);
-  const audioTimingCorrectionRef = useRef<AudioTimingCorrection>(DEFAULT_AUDIO_TIMING_CORRECTION);
-  const musicAudioContextRef = useRef<AudioContext | null>(null);
-  const musicSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
-  const musicGainRef = useRef<GainNode | null>(null);
   const hitSoundContextRef = useRef<AudioContext | null>(null);
   const hitSoundBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
   const hitSoundLoadPromisesRef = useRef<Map<string, Promise<AudioBuffer | null>>>(new Map());
@@ -1054,111 +1073,36 @@ export default function Editor({
       null;
   };
 
-  const setupMusicGain = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio) return null;
-
-    const cachedGraph = musicAudioGraphs.get(audio);
-    if (cachedGraph && cachedGraph.context.state !== 'closed') {
-      musicAudioContextRef.current = cachedGraph.context;
-      musicSourceRef.current = cachedGraph.source;
-      musicGainRef.current = cachedGraph.gain;
-      audio.volume = 1;
-      return cachedGraph.context;
-    }
-
-    const AudioContextCtor = getAudioContextCtor();
-    if (!AudioContextCtor) return null;
-
-    try {
-      const context = new AudioContextCtor({ latencyHint: 'interactive' });
-      const source = context.createMediaElementSource(audio);
-      const gain = context.createGain();
-
-      source.connect(gain);
-      gain.connect(context.destination);
-
-      const graph = { context, source, gain };
-      musicAudioGraphs.set(audio, graph);
-      musicAudioContextRef.current = context;
-      musicSourceRef.current = source;
-      musicGainRef.current = gain;
-      audio.volume = 1;
-
-      return context;
-    } catch (error) {
-      console.warn('Failed to initialize music gain control:', error);
-      return null;
-    }
-  }, []);
-
   useEffect(() => {
-    audioTimingCorrectionRef.current = audioTimingCorrection;
-  }, [audioTimingCorrection]);
-
-  useEffect(() => {
-    audioTimingCorrectionRef.current = DEFAULT_AUDIO_TIMING_CORRECTION;
-    setAudioTimingCorrection(DEFAULT_AUDIO_TIMING_CORRECTION);
     setDuration(getValidAudioDuration(projectData?.audioDuration ?? 0));
   }, [playbackAudioUrl, projectData?.audioDuration]);
+
+  // Changing the calibration changes where the song has to sit for a given chart time. While
+  // paused the next seek picks that up on its own; mid-playback the element is already running
+  // against the old mapping, so move it and re-anchor the clock rather than leaving the
+  // correction to be discovered as drift.
+  useEffect(() => {
+    audioCalibrationMsRef.current = audioCalibrationMs;
+
+    const audio = audioRef.current;
+    if (!audio || !stateRef.current.isPlaying || audio.paused) {
+      return;
+    }
+
+    const playbackTime = getPlaybackTimeFromClock(audio, offsetInSeconds);
+    audioSeekRequestIdRef.current += 1;
+    audio.currentTime = getMediaTimeFromPlaybackTime(playbackTime, offsetInSeconds);
+    anchorPlaybackClock(playbackTime);
+  }, [audioCalibrationMs, offsetInSeconds]);
 
   useEffect(() => {
     setPlaybackAudioUrl(projectData?.audioUrl ?? '');
   }, [projectData?.audioUrl]);
 
   const handleAudioLoadedMetadata = useCallback((audio: HTMLAudioElement) => {
-    const mediaDuration = getValidAudioDuration(audio.duration);
-    const audioFile = projectData?.songFile ?? null;
-    const initialCorrection = getInitialAudioTimingCorrection(audioFile);
-    audioTimingCorrectionRef.current = initialCorrection;
-    setAudioTimingCorrection(initialCorrection);
-    setDuration(mediaDuration);
+    setDuration(getValidAudioDuration(audio.duration));
     applyAudioPlaybackSpeed(audio, stateRef.current.playbackSpeed);
-
-    void readAudioTimingCorrection(audioFile, mediaDuration)
-      .then((correction) => {
-        if (audioRef.current !== audio) {
-          return;
-        }
-
-        audioTimingCorrectionRef.current = correction;
-        setAudioTimingCorrection(correction);
-        setDuration(getValidAudioDuration(getCorrectedAudioDuration(mediaDuration, correction)));
-
-        const now = performance.now();
-        const playbackTime = stateRef.current.isPlaying
-          ? Math.max(
-              0,
-              stateRef.current.playbackStartTime
-                + ((now - stateRef.current.playbackStartPerformanceTime) / 1000)
-                  * stateRef.current.playbackSpeed,
-            )
-          : stateRef.current.currentTime;
-
-        audioSeekRequestIdRef.current += 1;
-        audio.currentTime = getMediaTimeFromPlaybackTime(
-          playbackTime,
-          offsetInSeconds,
-          correction,
-        );
-
-        if (stateRef.current.isPlaying) {
-          stateRef.current.currentTime = playbackTime;
-          stateRef.current.playbackStartTime = playbackTime;
-          stateRef.current.playbackStartPerformanceTime = now;
-          stateRef.current.playbackAudioClockReadyTime = now + AUDIO_CLOCK_HANDOFF_DELAY_MS;
-        }
-      })
-      .catch(() => {
-        if (audioRef.current !== audio) {
-          return;
-        }
-
-        audioTimingCorrectionRef.current = initialCorrection;
-        setAudioTimingCorrection(initialCorrection);
-        setDuration(mediaDuration);
-      });
-  }, [offsetInSeconds, projectData?.songFile]);
+  }, []);
 
   const stateRef = useRef<EditorRuntimeState>({
     isPlaying: false,
@@ -1176,6 +1120,54 @@ export default function Editor({
   });
 
   useEffect(() => {
+    setIsDevModeEnabled(getDevMode());
+    return subscribeToDevMode(setIsDevModeEnabled);
+  }, []);
+
+  // The Settings toggle and the `dr3Editor.dev()` console API are two doors onto the same piece
+  // of module state (see editorDevMode.ts); this is the Settings door. It goes through the module
+  // rather than the local setter above so the console API and localStorage stay in sync too.
+  const toggleDevMode = useCallback(() => {
+    setDevMode(!isDevModeEnabledRef.current);
+  }, []);
+
+  // Writes the developer readouts straight to their nodes. Called from the render path so the
+  // numbers track both playback and paused scrubbing, and costs nothing when dev mode is off.
+  const updateDevStats = (chartTime: number) => {
+    if (!isDevModeEnabledRef.current) {
+      return;
+    }
+
+    const audio = audioRef.current;
+    const mediaTime = audio ? audio.currentTime : null;
+    const offsetSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
+    const setText = (ref: React.RefObject<HTMLSpanElement | null>, value: string) => {
+      if (ref.current) {
+        ref.current.textContent = value;
+      }
+    };
+
+    setText(devStatsRefs.chartTime, `${chartTime.toFixed(3)}s`);
+    setText(devStatsRefs.measure, formatTimelineMeasureProgress(chartTime));
+    setText(devStatsRefs.mediaTime, mediaTime === null ? '-' : `${mediaTime.toFixed(3)}s`);
+
+    // Chart time minus where the song actually is, with the offset already accounted for. This
+    // is the number that should sit at zero; anything else is the chart and the song disagreeing,
+    // and its sign says which one is ahead.
+    if (mediaTime === null || !audio || audio.paused) {
+      setText(devStatsRefs.syncDrift, '-');
+    } else {
+      const driftMs = (chartTime - getPlaybackTimeFromMediaTime(mediaTime, offsetSeconds)) * 1000;
+      setText(devStatsRefs.syncDrift, `${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms`);
+    }
+    setText(devStatsRefs.playbackSpeed, `${stateRef.current.playbackSpeed}x`);
+    setText(
+      devStatsRefs.audioOffset,
+      `${Math.round(offsetSeconds * 1000)}ms${audioCalibrationMsRef.current ? ` (cal ${audioCalibrationMsRef.current > 0 ? '+' : ''}${Math.round(audioCalibrationMsRef.current)})` : ''}`,
+    );
+  };
+
+  useEffect(() => {
     const warmWorker = () => warmExportWorker();
 
     if ('requestIdleCallback' in window) {
@@ -1187,14 +1179,18 @@ export default function Editor({
     return () => window.clearTimeout(timeoutId);
   }, []);
 
+  // The music element deliberately does NOT go through Web Audio. Routing it through
+  // createMediaElementSource -> gain -> destination, which is all it took to let the volume
+  // slider go past 100%, inserts a ring buffer plus context.baseLatency + context.outputLatency
+  // between audio.currentTime and what actually reaches the speakers. Every sync check in this
+  // file reads audio.currentTime, i.e. the wrong side of that buffer, so that gap is invisible to
+  // all of them, and it re-settles to a different value after every seek and resume. Volume goes
+  // straight onto the element instead, which costs the above-100% boost and nothing else.
   useEffect(() => {
-    const musicContext = setupMusicGain();
-    if (musicGainRef.current) {
-      musicGainRef.current.gain.value = musicVolume;
-    } else if (!musicContext && audioRef.current) {
-      audioRef.current.volume = musicVolume;
-    }
-  }, [musicVolume, playbackAudioUrl, setupMusicGain]);
+    if (!audioRef.current) return;
+    // HTMLMediaElement.volume only accepts 0..1; anything outside that range throws.
+    audioRef.current.volume = Math.min(1, Math.max(0, musicVolume));
+  }, [musicVolume, playbackAudioUrl]);
 
   useEffect(() => {
     stateRef.current.isPlaying = isPlaying;
@@ -1494,8 +1490,7 @@ export default function Editor({
     if (audioRef.current) {
       audioRef.current.currentTime = getMediaTimeFromPlaybackTime(
         startTime,
-        getOffsetInSeconds(offset),
-        audioTimingCorrectionRef.current,
+        offsetInSeconds,
       );
     }
 
@@ -1531,15 +1526,32 @@ export default function Editor({
     setChartIssues(findChartIssues(notes, getTimeposFromTime));
   }, [getTimeposFromTime, notes]);
 
+  // Read through a ref so the import hand-off effect below can run exactly once, on mount.
+  const recheckChartIssuesRef = useRef(recheckChartIssues);
+  recheckChartIssuesRef.current = recheckChartIssues;
+  const onImportLoadStatusChangeRef = useRef(onImportLoadStatusChange);
+  onImportLoadStatusChangeRef.current = onImportLoadStatusChange;
+
+  // Dismissing the import overlay hangs off a two-frame rAF chain guarded by a run-once ref, and
+  // the two do not survive a teardown between them: cleanup cancels the pending frames, the
+  // re-run sees the ref already set and takes the early return, and the chain never resumes --
+  // the overlay then sits on "Loading Canvas" forever. Two things caused that teardown. The
+  // effect used to depend on `recheckChartIssues`, whose identity changes whenever `notes` does;
+  // that is now read from a ref with empty deps. The remaining one is StrictMode, which in
+  // development mounts, unmounts and remounts every effect, so the cancel-then-early-return is
+  // guaranteed rather than merely likely. Hence: the guard is released again if the chain was
+  // torn down before it finished, so the next run re-arms it.
   useEffect(() => {
     if (hasScannedInitialChartIssuesRef.current) {
       return;
     }
 
     hasScannedInitialChartIssuesRef.current = true;
+    let hasDismissedImportOverlay = false;
+    const onImportLoadStatusChange = onImportLoadStatusChangeRef.current;
 
     if (mode !== 'import' || !onImportLoadStatusChange) {
-      recheckChartIssues();
+      recheckChartIssuesRef.current();
       return;
     }
 
@@ -1552,9 +1564,10 @@ export default function Editor({
       onImportLoadStatusChange(text.importStatus.scanningIssues);
 
       secondFrameId = window.requestAnimationFrame(() => {
-        recheckChartIssues();
+        recheckChartIssuesRef.current();
         onImportLoadStatusChange(text.importStatus.ready);
         readyTimeoutId = window.setTimeout(() => {
+          hasDismissedImportOverlay = true;
           onImportLoadStatusChange(null);
         }, 350);
       });
@@ -1570,8 +1583,12 @@ export default function Editor({
       if (readyTimeoutId !== undefined) {
         window.clearTimeout(readyTimeoutId);
       }
+      if (!hasDismissedImportOverlay) {
+        hasScannedInitialChartIssuesRef.current = false;
+      }
     };
-  }, [mode, onImportLoadStatusChange, recheckChartIssues]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const clearActiveNoteInteraction = useCallback(() => {
     setDraggingNoteId(null);
@@ -2745,6 +2762,13 @@ export default function Editor({
     return context;
   }, []);
 
+  // How long a buffer started at context.currentTime takes to actually reach the speakers.
+  // Hitsounds live on their own AudioContext while the music plays straight off the media
+  // element, so this delay is pure error against the song unless every start time backs it out.
+  const getHitSoundOutputLatency = (context: AudioContext) => (
+    (context.baseLatency || 0) + (context.outputLatency || 0)
+  );
+
   const loadHitSoundBuffer = useCallback(async (soundUrl: string) => {
     const cachedBuffer = hitSoundBuffersRef.current.get(soundUrl);
     if (cachedBuffer) return cachedBuffer;
@@ -2800,7 +2824,8 @@ export default function Editor({
       gain.disconnect();
     };
 
-    source.start(context.currentTime + Math.max(0, delaySeconds));
+    const outputLatency = getHitSoundOutputLatency(context);
+    source.start(context.currentTime + Math.max(0, delaySeconds - outputLatency));
   }, [flickSoundVolume, getHitSoundContext, loadHitSoundBuffer, tapSoundVolume]);
 
   const prepareHitSounds = useCallback(() => {
@@ -2832,9 +2857,6 @@ export default function Editor({
       activeHitSounds.current.clear();
       hitSoundContextRef.current?.close().catch(() => {});
       hitSoundContextRef.current = null;
-      musicAudioContextRef.current = null;
-      musicSourceRef.current = null;
-      musicGainRef.current = null;
     };
   }, [prepareHitSounds]);
 
@@ -2872,7 +2894,6 @@ export default function Editor({
       const mediaTargetTime = getMediaTimeFromPlaybackTime(
         newTime,
         offsetInSeconds,
-        audioTimingCorrectionRef.current,
       );
       const alignClockAfterSeek = () => {
         audio.removeEventListener('seeked', alignClockAfterSeek);
@@ -2956,7 +2977,7 @@ export default function Editor({
 
     await seekAudioToTime(
       audio,
-      getMediaTimeFromPlaybackTime(seekTime, offsetInSeconds, audioTimingCorrectionRef.current),
+      getMediaTimeFromPlaybackTime(seekTime, offsetInSeconds),
     );
 
     if (playRequestIdRef.current !== playRequestId) {
@@ -2970,10 +2991,6 @@ export default function Editor({
       return;
     }
 
-    const musicContext = setupMusicGain();
-    if (musicContext?.state === 'suspended') {
-      await musicContext.resume().catch(() => {});
-    }
     applyAudioPlaybackSpeed(audio, stateRef.current.playbackSpeed);
     void prepareHitSounds();
     stateRef.current.isPlaying = true;
@@ -2988,7 +3005,7 @@ export default function Editor({
     if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying) {
       syncPlaybackToAudioClock(audio, offsetInSeconds, calibratedSeekTime);
     }
-  }, [offsetInSeconds, prepareHitSounds, projectData, setupMusicGain]);
+  }, [offsetInSeconds, prepareHitSounds, projectData]);
 
   const stopHitsounds = () => {
     activeHitSounds.current.forEach(source => {
@@ -3035,9 +3052,8 @@ export default function Editor({
     offsetInSeconds: number,
     fallbackTime: number,
   ) => {
-    const correction = audioTimingCorrectionRef.current;
-    const rawPlaybackTime = audio && correction.isMediaClockReliable && !audio.paused && !audio.seeking
-      ? getPlaybackTimeFromMediaTime(audio.currentTime, offsetInSeconds, correction)
+    const rawPlaybackTime = audio && !audio.paused && !audio.seeking
+      ? getPlaybackTimeFromMediaTime(audio.currentTime, offsetInSeconds)
       : fallbackTime;
     const clampedPlaybackTime = Math.max(0, rawPlaybackTime);
     const timedChanges = timedBpmChangesRef.current;
@@ -3066,7 +3082,7 @@ export default function Editor({
 
   // Where the song actually is, in chart time, including the user-set offset.
   const getSongPlaybackTime = (audio: HTMLAudioElement, offsetInSeconds: number) => (
-    getPlaybackTimeFromMediaTime(audio.currentTime, offsetInSeconds, audioTimingCorrectionRef.current)
+    getPlaybackTimeFromMediaTime(audio.currentTime, offsetInSeconds)
   );
 
   // Where the hitsound scheduler thinks playback is. Read directly rather than through
@@ -3167,19 +3183,24 @@ export default function Editor({
     verifyPlaybackSync(offsetInSeconds);
   };
 
+  // "Ready" has to mean the song is actually moving, not that the element says it could move.
+  // A media element reports paused === false and readyState >= HAVE_CURRENT_DATA the instant
+  // play() resolves, while currentTime is still sitting on the pre-play position for a few more
+  // frames. Resolving there anchored the editor clock to a frozen reading, which is a fixed
+  // offset between chart and song for the rest of that playback. So require two readings of
+  // audio.currentTime that differ before calling it ready, and fall through on the usual handoff
+  // timeout so a song that genuinely cannot advance (lead-in, end of track, stalled buffer)
+  // never blocks playback from starting.
   const waitForAudioPlaybackReady = (audio: HTMLAudioElement, playRequestId: number) => new Promise<void>((resolve) => {
     if (playRequestIdRef.current !== playRequestId || !stateRef.current.isPlaying) {
       resolve();
       return;
     }
 
-    if (!audio.paused && !audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-      requestAnimationFrame(() => resolve());
-      return;
-    }
-
     let settled = false;
+    let frameId: number | undefined;
     let timeoutId: number | undefined;
+    let baselineMediaTime = audio.currentTime;
 
     const finish = () => {
       if (settled) {
@@ -3190,23 +3211,54 @@ export default function Editor({
       if (timeoutId !== undefined) {
         window.clearTimeout(timeoutId);
       }
-      audio.removeEventListener('playing', finish);
-      audio.removeEventListener('timeupdate', finish);
-      audio.removeEventListener('seeked', finish);
-      requestAnimationFrame(() => resolve());
+      if (frameId !== undefined) {
+        window.cancelAnimationFrame(frameId);
+      }
+      resolve();
     };
 
-    audio.addEventListener('playing', finish);
-    audio.addEventListener('timeupdate', finish);
-    audio.addEventListener('seeked', finish);
+    const checkPlaybackAdvanced = () => {
+      frameId = undefined;
+      if (settled) {
+        return;
+      }
+
+      if (playRequestIdRef.current !== playRequestId || !stateRef.current.isPlaying) {
+        finish();
+        return;
+      }
+
+      // Not sounding yet (offset lead-in, a seek still settling, buffering). Whatever the element
+      // reports now is not a playback position, so move the baseline with it.
+      if (audio.paused || audio.seeking || audio.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        baselineMediaTime = audio.currentTime;
+        frameId = requestAnimationFrame(checkPlaybackAdvanced);
+        return;
+      }
+
+      if (audio.currentTime !== baselineMediaTime) {
+        finish();
+        return;
+      }
+
+      frameId = requestAnimationFrame(checkPlaybackAdvanced);
+    };
+
     timeoutId = window.setTimeout(finish, AUDIO_CLOCK_HANDOFF_DELAY_MS);
+    frameId = requestAnimationFrame(checkPlaybackAdvanced);
   });
 
   const scheduleHitSoundsThrough = useCallback((currentTime: number, activePlaybackSpeed: number) => {
     const events = hitSoundEventsRef.current;
+    // playHitSound subtracts the context's output latency from every start time, so the lookahead
+    // has to stay comfortably above it or the subtraction clamps at zero and stops correcting.
+    // The constant already allows for a generous latency; this is the floor for outputs worse
+    // than that, which the context only reports once it is running.
+    const hitSoundContext = hitSoundContextRef.current;
+    const latencyFloorSeconds = hitSoundContext ? getHitSoundOutputLatency(hitSoundContext) * 2 : 0;
     const lookaheadSeconds = document.hidden
-      ? Math.max(HIT_SOUND_LOOKAHEAD_SECONDS, 1.25)
-      : HIT_SOUND_LOOKAHEAD_SECONDS;
+      ? Math.max(HIT_SOUND_LOOKAHEAD_SECONDS, latencyFloorSeconds, 1.25)
+      : Math.max(HIT_SOUND_LOOKAHEAD_SECONDS, latencyFloorSeconds);
     const scheduleUntil = currentTime + lookaheadSeconds * activePlaybackSpeed;
     const lastScheduledTime = lastPlayedTimeRef.current;
 
@@ -3239,14 +3291,22 @@ export default function Editor({
     lastPlayedTimeRef.current = scheduleUntil;
   }, [playHitSound]);
 
-  const getPlaybackTimeFromClock = (audio: HTMLAudioElement | null, offsetInSeconds: number) => {
-    const now = performance.now();
-
+  // Reading the clock must not change it. This returns where playback is AND, separately, the
+  // corrected position the media element implies when the two have drifted apart; applying that
+  // correction is commitPlaybackClock's job and happens exactly once per frame. Keeping the read
+  // pure is what stops the three-plus independent callers per frame (the update loop, drawGrid,
+  // the hitsound interval) from each re-anchoring the clock and observing a different chart time
+  // within one frame.
+  const readPlaybackClock = (
+    audio: HTMLAudioElement | null,
+    offsetInSeconds: number,
+    now = performance.now(),
+  ): { time: number; correctedTime: number | null } => {
     // Playback was requested but the song has not started sounding yet (seek / play / ready
     // handshake still pending). Hold the clock at the anchor so the hitsound scheduler cannot
     // run ahead of the music during that gap; anchorPlaybackClock releases it once audio runs.
     if (stateRef.current.isPlaybackClockPending) {
-      return Math.max(0, stateRef.current.playbackStartTime);
+      return { time: Math.max(0, stateRef.current.playbackStartTime), correctedTime: null };
     }
 
     const projectedTime = Math.max(
@@ -3257,34 +3317,45 @@ export default function Editor({
 
     if (
       audio
-      && audioTimingCorrectionRef.current.isMediaClockReliable
       && !audio.paused
       && !audio.seeking
       && now >= stateRef.current.playbackAudioClockReadyTime
     ) {
-      const audioTime = getPlaybackTimeFromMediaTime(
-        audio.currentTime,
-        offsetInSeconds,
-        audioTimingCorrectionRef.current,
-      );
+      const audioTime = getPlaybackTimeFromMediaTime(audio.currentTime, offsetInSeconds);
       const timedChanges = timedBpmChangesRef.current;
       const intendedAudioTime = getTimeAtBeat(getBeatAtTime(audioTime, timedChanges), timedChanges);
       const audioDrift = intendedAudioTime - projectedTime;
       if (Math.abs(audioDrift) > AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS) {
-        stateRef.current.playbackStartTime = intendedAudioTime;
-        stateRef.current.playbackStartPerformanceTime = now;
-        // The clock just jumped to match the song. Hitsounds already queued on the audio
-        // context were timed against the pre-jump clock, so drop them and re-seat the cursor;
-        // otherwise every drift correction leaves the hitsounds offset from the music.
-        playbackSyncAnchorRef.current = null;
-        playbackSyncDriftSamplesRef.current = [];
-        resetHitSoundScheduler(intendedAudioTime, true);
-        return intendedAudioTime;
+        return { time: intendedAudioTime, correctedTime: intendedAudioTime };
       }
     }
 
-    return projectedTime;
+    return { time: projectedTime, correctedTime: null };
   };
+
+  // The one place allowed to act on a drift reading. Called once per frame from update(), whose
+  // result is then threaded through the rest of that frame.
+  const commitPlaybackClock = (audio: HTMLAudioElement | null, offsetInSeconds: number) => {
+    const now = performance.now();
+    const { time, correctedTime } = readPlaybackClock(audio, offsetInSeconds, now);
+
+    if (correctedTime !== null) {
+      stateRef.current.playbackStartTime = correctedTime;
+      stateRef.current.playbackStartPerformanceTime = now;
+      // The clock just jumped to match the song. Hitsounds already queued on the audio
+      // context were timed against the pre-jump clock, so drop them and re-seat the cursor;
+      // otherwise every drift correction leaves the hitsounds offset from the music.
+      playbackSyncAnchorRef.current = null;
+      playbackSyncDriftSamplesRef.current = [];
+      resetHitSoundScheduler(correctedTime, true);
+    }
+
+    return time;
+  };
+
+  const getPlaybackTimeFromClock = (audio: HTMLAudioElement | null, offsetInSeconds: number) => (
+    readPlaybackClock(audio, offsetInSeconds).time
+  );
 
   const clearPlayTimeout = () => {
     if (playTimeoutRef.current !== undefined) {
@@ -3296,7 +3367,7 @@ export default function Editor({
   const changePlaybackSpeed = (nextSpeed: number) => {
     const audio = audioRef.current;
     const now = performance.now();
-    const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+    const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
     const playbackTime = getPlaybackTimeFromClock(audio, offsetInSeconds);
 
     stateRef.current.playbackSpeed = nextSpeed;
@@ -3314,7 +3385,7 @@ export default function Editor({
       audioSeekRequestIdRef.current += 1;
 
       if (audioStartTime < 0) {
-        audio.currentTime = audioTimingCorrectionRef.current.mediaStartTime;
+        audio.currentTime = 0;
         playTimeoutRef.current = window.setTimeout(() => {
           playTimeoutRef.current = undefined;
           if (stateRef.current.isPlaying && audioRef.current) {
@@ -3326,7 +3397,6 @@ export default function Editor({
         audio.currentTime = getMediaTimeFromPlaybackTime(
           playbackTime,
           offsetInSeconds,
-          audioTimingCorrectionRef.current,
         );
         audio.play().catch(() => {});
       }
@@ -3404,7 +3474,6 @@ export default function Editor({
     const intendedMediaTime = getMediaTimeFromPlaybackTime(
       intendedTime,
       offsetInSeconds,
-      audioTimingCorrectionRef.current,
     );
 
     if (audio.seeking || Math.abs(audio.currentTime - intendedMediaTime) <= AUDIO_SEEK_MISMATCH_TOLERANCE_SECONDS) {
@@ -3472,7 +3541,7 @@ export default function Editor({
     const loopStartTime = 0;
     resetPreviewJudgementState(loopStartTime);
     const now = performance.now();
-    const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+    const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
     const activePlaybackSpeed = stateRef.current.playbackSpeed;
     const sortedChanges = convertBpmChangesToTime(stateRef.current.bpmChanges);
 
@@ -3502,7 +3571,7 @@ export default function Editor({
       audio.pause();
       cancelPendingAudioSeek();
       audioSeekRequestIdRef.current += 1;
-      audio.currentTime = audioTimingCorrectionRef.current.mediaStartTime;
+      audio.currentTime = 0;
       playTimeoutRef.current = window.setTimeout(() => {
         playTimeoutRef.current = undefined;
         if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying && audioRef.current) {
@@ -3527,7 +3596,7 @@ export default function Editor({
 
     await seekAudioToTime(
       audio,
-      getMediaTimeFromPlaybackTime(loopStartTime, offsetInSeconds, audioTimingCorrectionRef.current),
+      getMediaTimeFromPlaybackTime(loopStartTime, offsetInSeconds),
     );
     if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying) {
       await audio.play().catch(() => {});
@@ -3543,7 +3612,7 @@ export default function Editor({
 
   const togglePlay = useCallback(async () => {
     if (!audioRef.current || !projectData) return;
-    const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+    const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
     
     if (stateRef.current.isPlaying) {
       playRequestIdRef.current += 1;
@@ -3576,7 +3645,6 @@ export default function Editor({
       queueAudioSeek(getMediaTimeFromPlaybackTime(
         snappedTime,
         offsetInSeconds,
-        audioTimingCorrectionRef.current,
       ));
       if (timeDisplayRef.current) {
         timeDisplayRef.current.textContent = formatTimelineMeasureProgress(snappedTime);
@@ -3588,10 +3656,6 @@ export default function Editor({
       stopHitsounds();
       const playbackStartTime = Math.max(0, stateRef.current.currentTime);
       resetPreviewJudgementState(playbackStartTime, isPreviewMode);
-      const musicContext = setupMusicGain();
-      if (musicContext?.state === 'suspended') {
-        musicContext.resume().catch(() => {});
-      }
       applyAudioPlaybackSpeed(audioRef.current, stateRef.current.playbackSpeed);
       void prepareHitSounds();
       const playbackClockStart = performance.now();
@@ -3622,7 +3686,7 @@ export default function Editor({
           audioRef.current.pause();
           cancelPendingAudioSeek();
           audioSeekRequestIdRef.current += 1;
-          audioRef.current.currentTime = audioTimingCorrectionRef.current.mediaStartTime;
+          audioRef.current.currentTime = 0;
           const audioDelaySeconds = -audioStartTime / stateRef.current.playbackSpeed;
           playTimeoutRef.current = window.setTimeout(() => {
             playTimeoutRef.current = undefined;
@@ -3645,7 +3709,7 @@ export default function Editor({
         } else {
           await seekAudioToTime(
             audioRef.current,
-            getMediaTimeFromPlaybackTime(playbackStartTime, offsetInSeconds, audioTimingCorrectionRef.current),
+            getMediaTimeFromPlaybackTime(playbackStartTime, offsetInSeconds),
           );
           if (playRequestIdRef.current !== playRequestId) {
             return;
@@ -3664,7 +3728,7 @@ export default function Editor({
         // Advance music: Start music early
         await seekAudioToTime(
           audioRef.current,
-          getMediaTimeFromPlaybackTime(playbackStartTime, offsetInSeconds, audioTimingCorrectionRef.current),
+          getMediaTimeFromPlaybackTime(playbackStartTime, offsetInSeconds),
         );
         if (playRequestIdRef.current !== playRequestId) {
           return;
@@ -3686,7 +3750,7 @@ export default function Editor({
         syncPlaybackToAudioClock(audioRef.current, offsetInSeconds, playbackStartTime);
       }
     }
-  }, [cancelEditorUpdate, effectiveGridZoom, formatTimelineMeasureProgress, prepareHitSounds, projectData, offset, resetPreviewJudgementState, setupMusicGain, isPreviewMode]);
+  }, [cancelEditorUpdate, effectiveGridZoom, formatTimelineMeasureProgress, prepareHitSounds, projectData, offset, resetPreviewJudgementState, isPreviewMode]);
 
   const restoreOperationSnapshot = useCallback((snapshot: OperationHistorySnapshot) => {
     if (stateRef.current.isPlaying) {
@@ -4049,7 +4113,7 @@ export default function Editor({
     };
   }, [canUseTutorialOperation, getNoteHistoryDetail, getTimeFromTimepos, getTimeposFromTime, handleCopySelectedNotes, handleDeleteSelectedNotes, isPreviewMode, recordOperation, redoLastOperation, selectAdjacentNoteType, timedBpmChanges, togglePlay, togglePreviewMode, undoLastOperation]);
 
-  const drawGrid = useCallback(() => {
+  const drawGrid = useCallback((committedPlaybackTime?: number) => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
@@ -4335,12 +4399,15 @@ export default function Editor({
     if (!projectData) return;
 
     const sortedChanges = timedBpmChanges;
-    const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+    const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
 
     let time = stateRef.current.currentTime;
-    
+
     if (stateRef.current.isPlaying && audioRef.current) {
-      time = getPlaybackTimeFromClock(audioRef.current, offsetInSeconds);
+      // update() has already committed this frame's clock; reuse its value rather than reading
+      // the clock a second time, so the canvas cannot render a different chart time than the one
+      // the hitsounds and preview judgement were driven from.
+      time = committedPlaybackTime ?? getPlaybackTimeFromClock(audioRef.current, offsetInSeconds);
       stateRef.current.currentTime = time;
     }
 
@@ -4348,6 +4415,7 @@ export default function Editor({
       timeDisplayRef.current.textContent = formatTimelineMeasureProgress(time);
     }
     updateProgressBarValue(time);
+    updateDevStats(time);
 
     const isPreviewPlaybackCanvas = isPreviewMode;
     const shouldUsePreviewSprites = isPreviewPlaybackCanvas && isPreviewSpritesEnabled;
@@ -6386,10 +6454,15 @@ export default function Editor({
   }, [drawGrid, updateRenderedObjectsDisplay]);
 
   const update = useCallback((frameTime = performance.now()) => {
+    // The frame's one and only clock commit. Everything below reads this value instead of the
+    // clock, so the hitsound scheduler, the preview judgement pass and the canvas all agree.
+    let committedPlaybackTime: number | undefined;
+
     if (stateRef.current.isPlaying && audioRef.current) {
-      const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+      const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
       const activePlaybackSpeed = stateRef.current.playbackSpeed;
-      const currentTime = getPlaybackTimeFromClock(audioRef.current, offsetInSeconds);
+      const currentTime = commitPlaybackClock(audioRef.current, offsetInSeconds);
+      committedPlaybackTime = currentTime;
       const now = frameTime;
       if (
         isCurrentTutorialObjective('playbackMeasure2Completed')
@@ -6408,7 +6481,7 @@ export default function Editor({
       if (timelineDuration > 0 && currentTime >= timelineDuration) {
         void loopPlaybackToBeginning();
         recordFpsSample(frameTime);
-        drawGrid();
+        drawGrid(currentTime);
         updateRenderedObjectsDisplay();
         scheduleEditorUpdate(update);
         return;
@@ -6468,7 +6541,7 @@ export default function Editor({
     }
 
     recordFpsSample(frameTime);
-    drawGrid();
+    drawGrid(committedPlaybackTime);
     updateRenderedObjectsDisplay();
     if (stateRef.current.isPlaying) {
       scheduleEditorUpdate(update);
@@ -6509,7 +6582,7 @@ export default function Editor({
       }
 
       const audio = audioRef.current;
-      const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+      const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
       if (!audio.paused && !audio.seeking) {
         syncPlaybackToAudioClock(audio, offsetInSeconds, stateRef.current.currentTime);
       } else {
@@ -6548,7 +6621,7 @@ export default function Editor({
       return;
     }
 
-    const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+    const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
 
     const intervalId = window.setInterval(() => {
       const audio = audioRef.current;
@@ -6630,7 +6703,7 @@ export default function Editor({
         return;
       }
 
-      const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+      const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
       const playbackTime = getPlaybackTimeFromClock(audioRef.current, offsetInSeconds);
       scheduleHitSoundsThrough(playbackTime, stateRef.current.playbackSpeed);
     }, 25);
@@ -7190,11 +7263,10 @@ export default function Editor({
     // the scheduled-key bookkeeping, or they keep sounding against the new song position.
     resetHitSoundScheduler(clampedTime, true);
     if (audioRef.current) {
-      const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+      const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
       queueAudioSeek(getMediaTimeFromPlaybackTime(
         clampedTime,
         offsetInSeconds,
-        audioTimingCorrectionRef.current,
       ));
     }
     if (timeDisplayRef.current) {
@@ -9196,11 +9268,10 @@ export default function Editor({
     resetHitSoundScheduler(clampedTime, true);
 
     if (audioRef.current) {
-      const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+      const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
       queueAudioSeek(getMediaTimeFromPlaybackTime(
         clampedTime,
         offsetInSeconds,
-        audioTimingCorrectionRef.current,
       ));
     }
 
@@ -9407,7 +9478,6 @@ export default function Editor({
     isAnimationDisabled,
     playbackAudioUrl,
     chartOffset: offset,
-    audioTimingCorrection,
     musicVolume,
     tapSoundVolume,
     getTimeFromTimepos,
@@ -9475,6 +9545,7 @@ export default function Editor({
         selectionType={selectionType}
         statisticsRefreshRate={statisticsRefreshRate}
         musicVolume={musicVolume}
+        audioCalibrationMs={audioCalibrationMs}
         tapSoundVolume={tapSoundVolume}
         flickSoundVolume={flickSoundVolume}
         isPreviewSpritesEnabled={isPreviewSpritesEnabled}
@@ -9504,6 +9575,7 @@ export default function Editor({
         setSelectionType={setSelectionType}
         setStatisticsRefreshRate={setStatisticsRefreshRate}
         setMusicVolume={setMusicVolume}
+        setAudioCalibrationMs={setAudioCalibrationMs}
         setTapSoundVolume={setTapSoundVolume}
         setFlickSoundVolume={setFlickSoundVolume}
         setIsPreviewSpritesEnabled={setIsPreviewSpritesEnabled}
@@ -9557,6 +9629,9 @@ export default function Editor({
         exportChartData={runAsyncTutorialOperation('export', exportChartData, 'cancelled')}
         fps={fps}
         renderedObjects={renderedObjects}
+        isDevModeEnabled={isDevModeEnabled}
+        devStatsRefs={devStatsRefs}
+        onToggleDevMode={toggleDevMode}
         onPerformanceStatsMouseEnter={() => {
           shouldCountRenderedObjectsRef.current = true;
           setIsFpsCounterHovered(true);

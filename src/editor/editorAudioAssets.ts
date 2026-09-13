@@ -9,11 +9,3 @@ export const SOUND_URLS: Record<string, string> = {
 export const getHitSoundVolume = (soundUrl: string, tapSoundVolume: number, flickSoundVolume: number) => (
   soundUrl === FLICK_SOUND_URL ? flickSoundVolume : tapSoundVolume
 );
-
-export interface MusicAudioGraph {
-  context: AudioContext;
-  source: MediaElementAudioSourceNode;
-  gain: GainNode;
-}
-
-export const musicAudioGraphs = new WeakMap<HTMLAudioElement, MusicAudioGraph>();
