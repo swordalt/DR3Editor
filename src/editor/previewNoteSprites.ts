@@ -27,16 +27,3 @@ export const PREVIEW_NOTE_TEXTURE_URLS: Record<number, string> = {
   26: new URL('../assets/preview-note-sprites/note26.png', import.meta.url).href,
   27: new URL('../assets/preview-note-sprites/note27.png', import.meta.url).href,
 };
-
-export const PREVIEW_NOTE_ARROW_URLS: Record<number, string> = {
-  1: new URL('../assets/preview-note-sprites/arrow1.png', import.meta.url).href,
-  2: new URL('../assets/preview-note-sprites/arrow2.png', import.meta.url).href,
-  9: new URL('../assets/preview-note-sprites/arrow9.png', import.meta.url).href,
-  13: new URL('../assets/preview-note-sprites/arrow13.png', import.meta.url).href,
-  14: new URL('../assets/preview-note-sprites/arrow14.png', import.meta.url).href,
-  15: new URL('../assets/preview-note-sprites/arrow15.png', import.meta.url).href,
-  16: new URL('../assets/preview-note-sprites/arrow16.png', import.meta.url).href,
-  25: new URL('../assets/preview-note-sprites/arrow25.png', import.meta.url).href,
-  26: new URL('../assets/preview-note-sprites/arrow26.png', import.meta.url).href,
-  27: new URL('../assets/preview-note-sprites/arrow27.png', import.meta.url).href,
-};

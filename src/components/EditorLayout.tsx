@@ -39,9 +39,6 @@ export default function EditorLayout(props: any) {
     isAudioOffsetNoticeOpen,
     setIsAudioOffsetNoticeOpen,
     projectData,
-    playbackAudioUrl,
-    audioRef,
-    onAudioLoadedMetadata,
     isExitWarningOpen,
     isSettingsOpen,
     isHelpOpen,
@@ -56,7 +53,6 @@ export default function EditorLayout(props: any) {
     isEditorJudgementGlowEnabled,
     isVSyncEnabled,
     isDr3FpPreviewEnabled,
-    isPreviewPrecomputeEnabled,
     isLanguageMenuOpen,
     isSelectionTypeMenuOpen,
     isStatisticsRefreshRateMenuOpen,
@@ -67,13 +63,6 @@ export default function EditorLayout(props: any) {
     audioCalibrationMs,
     tapSoundVolume,
     flickSoundVolume,
-    isPreviewSpritesEnabled,
-    isPreviewHitFxEnabled,
-    isPreviewChartSpeedChangesEnabled,
-    isPreviewCameraTiltEnabled,
-    isPreviewCameraMovementEnabled,
-    isPreviewNoteSpeedChangesEnabled,
-    isPreviewNoteAppearModeEnabled,
     setIsExitWarningOpen,
     setIsSettingsOpen,
     setIsHelpOpen,
@@ -86,7 +75,6 @@ export default function EditorLayout(props: any) {
     setIsEditorJudgementGlowEnabled,
     setIsVSyncEnabled,
     setIsDr3FpPreviewEnabled,
-    setIsPreviewPrecomputeEnabled,
     setIsLanguageMenuOpen,
     setIsSelectionTypeMenuOpen,
     setIsStatisticsRefreshRateMenuOpen,
@@ -97,13 +85,6 @@ export default function EditorLayout(props: any) {
     setAudioCalibrationMs,
     setTapSoundVolume,
     setFlickSoundVolume,
-    setIsPreviewSpritesEnabled,
-    setIsPreviewHitFxEnabled,
-    setIsPreviewChartSpeedChangesEnabled,
-    setIsPreviewCameraTiltEnabled,
-    setIsPreviewCameraMovementEnabled,
-    setIsPreviewNoteSpeedChangesEnabled,
-    setIsPreviewNoteAppearModeEnabled,
     tierBadge,
     isXPositionGridEnabled,
     isOutOfBoundsPlacementEnabled,
@@ -154,6 +135,8 @@ export default function EditorLayout(props: any) {
     onPerformanceStatsMouseEnter,
     onPerformanceStatsMouseLeave,
     leftSidebarProps,
+    viewer3DSettings,
+    setViewer3DSettings,
     canvasStageProps,
     rightSidebarProps,
     nscToolProps,
@@ -203,16 +186,6 @@ export default function EditorLayout(props: any) {
       transition={{ duration: isAnimationDisabled ? 0 : 0.3 }}
       className={`h-screen overflow-hidden bg-neutral-950 text-neutral-50 flex flex-col font-sans ${isAnimationDisabled ? 'app-animations-disabled' : ''}`}
     >
-      {playbackAudioUrl && (
-        <audio 
-          ref={audioRef} 
-          src={playbackAudioUrl} 
-          onLoadedMetadata={(e) => {
-            onAudioLoadedMetadata(e.currentTarget);
-          }}
-        />
-      )}
-
       {/* Modal */}
       <EditorModal 
         isOpen={isModalOpen} 
@@ -316,7 +289,6 @@ export default function EditorLayout(props: any) {
         isEditorJudgementGlowEnabled={isEditorJudgementGlowEnabled}
         isVSyncEnabled={isVSyncEnabled}
         isDr3FpPreviewEnabled={isDr3FpPreviewEnabled}
-        isPreviewPrecomputeEnabled={isPreviewPrecomputeEnabled}
         isLanguageMenuOpen={isLanguageMenuOpen}
         isSelectionTypeMenuOpen={isSelectionTypeMenuOpen}
         isStatisticsRefreshRateMenuOpen={isStatisticsRefreshRateMenuOpen}
@@ -339,7 +311,6 @@ export default function EditorLayout(props: any) {
         setIsEditorJudgementGlowEnabled={setIsEditorJudgementGlowEnabled}
         setIsVSyncEnabled={setIsVSyncEnabled}
         setIsDr3FpPreviewEnabled={setIsDr3FpPreviewEnabled}
-        setIsPreviewPrecomputeEnabled={setIsPreviewPrecomputeEnabled}
         setIsLanguageMenuOpen={setIsLanguageMenuOpen}
         setIsSelectionTypeMenuOpen={setIsSelectionTypeMenuOpen}
         setIsStatisticsRefreshRateMenuOpen={setIsStatisticsRefreshRateMenuOpen}
@@ -436,20 +407,8 @@ export default function EditorLayout(props: any) {
               isLeftPanelCompact={leftSidebarProps.isLeftPanelCompact}
               isLeftPanelContentVisible={leftSidebarProps.isLeftPanelContentVisible}
               toggleLeftPanelCompact={leftSidebarProps.toggleLeftPanelCompact}
-              isPreviewSpritesEnabled={isPreviewSpritesEnabled}
-              isPreviewHitFxEnabled={isPreviewHitFxEnabled}
-              isPreviewChartSpeedChangesEnabled={isPreviewChartSpeedChangesEnabled}
-              isPreviewCameraTiltEnabled={isPreviewCameraTiltEnabled}
-              isPreviewCameraMovementEnabled={isPreviewCameraMovementEnabled}
-              isPreviewNoteSpeedChangesEnabled={isPreviewNoteSpeedChangesEnabled}
-              isPreviewNoteAppearModeEnabled={isPreviewNoteAppearModeEnabled}
-              setIsPreviewSpritesEnabled={setIsPreviewSpritesEnabled}
-              setIsPreviewHitFxEnabled={setIsPreviewHitFxEnabled}
-              setIsPreviewChartSpeedChangesEnabled={setIsPreviewChartSpeedChangesEnabled}
-              setIsPreviewCameraTiltEnabled={setIsPreviewCameraTiltEnabled}
-              setIsPreviewCameraMovementEnabled={setIsPreviewCameraMovementEnabled}
-              setIsPreviewNoteSpeedChangesEnabled={setIsPreviewNoteSpeedChangesEnabled}
-              setIsPreviewNoteAppearModeEnabled={setIsPreviewNoteAppearModeEnabled}
+              viewer3DSettings={viewer3DSettings}
+            setViewer3DSettings={setViewer3DSettings}
             />
           </div>
         )}

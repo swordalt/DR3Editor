@@ -1,5 +1,9 @@
 import { translations } from '../lang';
 
+export const DR3FP_PREVIEW_RECEIVER_ORIGIN = 'http://127.0.0.1:27373';
+export const DR3FP_PREVIEW_RECEIVER_TIMEOUT_MS = 30_000;
+export const DR3FP_PREVIEW_RECEIVER_POLL_MS = 250;
+
 export type Dr3FpPreviewStage = 'idle' | 'exporting' | 'launching' | 'receiver' | 'uploading' | 'complete' | 'failed';
 
 export type Dr3FpPreviewFailureKind = 'export' | 'launch' | 'receiver' | 'upload';

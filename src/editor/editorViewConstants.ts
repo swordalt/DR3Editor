@@ -63,15 +63,7 @@ export const PLAYBACK_SPEED_OPTIONS = [1, 0.75, 0.5, 0.25, 1.25, 1.5, 1.75, 2] a
 export const PINK_HOLD_CENTER_TYPE = 23;
 export const PINK_HOLD_END_TYPE = 24;
 export const APPEAR_MODE_P_NSC = '0.5:0;0.438:0.25;0.374:0.375;0.312:0.4687;0.25:0.5;0.188:0.4687;0.124:0.375;0.062:0.25;0:0';
-export const APPEAR_MODE_ENTRY_DISTANCE = 4;
-export const APPEAR_MODE_SIDE_ENTRY_MULTIPLIER = 1.75;
-export const APPEAR_MODE_H_START_SCALE = 3;
-export const APPEAR_MODE_H_FLY_DOWN_PIXELS = 180;
-export const APPEAR_MODE_H_ENTRY_PROGRESS_EXPONENT = 1.25;
-export const APPEAR_MODE_P_RENDER_DISTANCE = 0.5;
 export const PREVIEW_CONNECTOR_TILT_DIVISOR = 4;
-export const PREVIEW_CONNECTOR_TILT_ACTIVE_EASE_SPEED = 10;
-export const PREVIEW_CONNECTOR_TILT_RETURN_EASE_SPEED = 20;
 export const SELECTION_TYPE_LABELS: Record<SelectionType, string> = {
   window: translations.options.selectionTypes.window,
   crossing: translations.options.selectionTypes.crossing,

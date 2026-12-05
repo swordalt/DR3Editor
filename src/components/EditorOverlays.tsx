@@ -44,7 +44,6 @@ interface EditorOverlaysProps {
   isEditorJudgementGlowEnabled: boolean;
   isVSyncEnabled: boolean;
   isDr3FpPreviewEnabled: boolean;
-  isPreviewPrecomputeEnabled: boolean;
   isDevModeEnabled: boolean;
   isLanguageMenuOpen: boolean;
   isSelectionTypeMenuOpen: boolean;
@@ -68,7 +67,6 @@ interface EditorOverlaysProps {
   setIsEditorJudgementGlowEnabled: Dispatch<SetStateAction<boolean>>;
   setIsVSyncEnabled: Dispatch<SetStateAction<boolean>>;
   setIsDr3FpPreviewEnabled: Dispatch<SetStateAction<boolean>>;
-  setIsPreviewPrecomputeEnabled: Dispatch<SetStateAction<boolean>>;
   onToggleDevMode: () => void;
   setIsLanguageMenuOpen: Dispatch<SetStateAction<boolean>>;
   setIsSelectionTypeMenuOpen: Dispatch<SetStateAction<boolean>>;
@@ -339,7 +337,6 @@ export default function EditorOverlays({
   isVSyncEnabled,
   isDr3FpPreviewEnabled,
   isDevModeEnabled,
-  isPreviewPrecomputeEnabled,
   isLanguageMenuOpen,
   isSelectionTypeMenuOpen,
   isStatisticsRefreshRateMenuOpen,
@@ -363,7 +360,6 @@ export default function EditorOverlays({
   setIsVSyncEnabled,
   setIsDr3FpPreviewEnabled,
   onToggleDevMode,
-  setIsPreviewPrecomputeEnabled,
   setIsLanguageMenuOpen,
   setIsSelectionTypeMenuOpen,
   setIsStatisticsRefreshRateMenuOpen,
@@ -744,16 +740,6 @@ export default function EditorOverlays({
             ariaLabel={text.overlays.toggleVSync}
             onToggle={() => setIsVSyncEnabled((current) => !current)}
           />
-
-          <div className="mt-4">
-            <SettingsToggle
-              label={text.overlays.previewPrecompute}
-              description={text.overlays.previewPrecomputeDescription}
-              isEnabled={isPreviewPrecomputeEnabled}
-              ariaLabel={text.overlays.togglePreviewPrecompute}
-              onToggle={() => setIsPreviewPrecomputeEnabled((current) => !current)}
-            />
-          </div>
 
           <div className={`relative mt-4 rounded-2xl border border-white/10 bg-neutral-950/60 p-4 ${isStatisticsRefreshRateMenuOpen ? 'z-20' : 'z-0'}`}>
             <div className="mb-3">

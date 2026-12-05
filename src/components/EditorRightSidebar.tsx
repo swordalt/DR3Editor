@@ -162,12 +162,6 @@ export default function EditorRightSidebar(props: any) {
                       </div>
                     </div>
                   </div>
-                  <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-3 text-xs leading-5 text-amber-100">
-                    {text.sidebar.previewAccuracyNotice}
-                  </div>
-                  <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-3 text-xs leading-5 text-amber-100">
-                    {text.sidebar.previewSpritePerformanceNotice}
-                  </div>
                 </div>
               ) : selectedSingleNote ? (
                 <div className="flex flex-col gap-3">

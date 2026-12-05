@@ -1,5 +1,8 @@
 # DR3Editor
 
+> [!IMPORTANT]
+> If the audio desyncs with everything else and you're on a Chromium-based browser (Chrome, Brave, Edge, etc.), using a non-chromium browser (Firefox, etc.) fixes the issue. Apologies for this unexpected bug.
+
 DR3Editor is a browser-based chart editor and creator for the rhythm game DanceRail3. It fully supports the official format, meaning everything you create is compatible with the official game. It is meant to be a replacement/alternative to the official chart editor, DRMaker.
 
 The majority of controls and keybinds are identical to DRMaker. Click the ? button for a full list.
@@ -8,7 +11,7 @@ The majority of controls and keybinds are identical to DRMaker. Click the ? butt
 
 ## Features
 - Full support for the official format. (New 25-27 note types.)
-- Preview Mode; top-down recreation of DanceRail3 with camera movement, NSC, Appear Mode.
+- Preview Mode; 3D recreation of DanceRail3 powered by DR3Viewer Web, updated live as you edit.
 - Export for DanceRail3Viewer/DR3FV.
 - Audio converter (to .OGG).
 - Curved note/SC generator.
