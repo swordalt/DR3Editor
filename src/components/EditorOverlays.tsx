@@ -10,6 +10,8 @@ import type {
 } from '../editor/dr3FpPreviewStatus';
 import { EDITOR_KEYBIND_GROUPS } from '../editor/editorKeybinds';
 import {
+  MAX_AUDIO_CALIBRATION_MS,
+  MIN_AUDIO_CALIBRATION_MS,
   SELECTION_TYPE_OPTIONS,
   STATISTICS_REFRESH_RATE_OPTIONS,
   type SelectionType,
@@ -42,7 +44,7 @@ interface EditorOverlaysProps {
   isEditorJudgementGlowEnabled: boolean;
   isVSyncEnabled: boolean;
   isDr3FpPreviewEnabled: boolean;
-  isPreviewPrecomputeEnabled: boolean;
+  isDevModeEnabled: boolean;
   isLanguageMenuOpen: boolean;
   isSelectionTypeMenuOpen: boolean;
   isStatisticsRefreshRateMenuOpen: boolean;
@@ -52,6 +54,7 @@ interface EditorOverlaysProps {
   musicVolume: number;
   tapSoundVolume: number;
   flickSoundVolume: number;
+  audioCalibrationMs: number;
   setIsExitWarningOpen: Dispatch<SetStateAction<boolean>>;
   setIsSettingsOpen: Dispatch<SetStateAction<boolean>>;
   setIsHelpOpen: Dispatch<SetStateAction<boolean>>;
@@ -64,7 +67,7 @@ interface EditorOverlaysProps {
   setIsEditorJudgementGlowEnabled: Dispatch<SetStateAction<boolean>>;
   setIsVSyncEnabled: Dispatch<SetStateAction<boolean>>;
   setIsDr3FpPreviewEnabled: Dispatch<SetStateAction<boolean>>;
-  setIsPreviewPrecomputeEnabled: Dispatch<SetStateAction<boolean>>;
+  onToggleDevMode: () => void;
   setIsLanguageMenuOpen: Dispatch<SetStateAction<boolean>>;
   setIsSelectionTypeMenuOpen: Dispatch<SetStateAction<boolean>>;
   setIsStatisticsRefreshRateMenuOpen: Dispatch<SetStateAction<boolean>>;
@@ -74,6 +77,7 @@ interface EditorOverlaysProps {
   setMusicVolume: Dispatch<SetStateAction<number>>;
   setTapSoundVolume: Dispatch<SetStateAction<number>>;
   setFlickSoundVolume: Dispatch<SetStateAction<number>>;
+  setAudioCalibrationMs: Dispatch<SetStateAction<number>>;
   onBack: () => void;
 }
 
@@ -332,7 +336,7 @@ export default function EditorOverlays({
   isEditorJudgementGlowEnabled,
   isVSyncEnabled,
   isDr3FpPreviewEnabled,
-  isPreviewPrecomputeEnabled,
+  isDevModeEnabled,
   isLanguageMenuOpen,
   isSelectionTypeMenuOpen,
   isStatisticsRefreshRateMenuOpen,
@@ -340,6 +344,7 @@ export default function EditorOverlays({
   selectionType,
   statisticsRefreshRate,
   musicVolume,
+  audioCalibrationMs,
   tapSoundVolume,
   flickSoundVolume,
   setIsExitWarningOpen,
@@ -354,7 +359,7 @@ export default function EditorOverlays({
   setIsEditorJudgementGlowEnabled,
   setIsVSyncEnabled,
   setIsDr3FpPreviewEnabled,
-  setIsPreviewPrecomputeEnabled,
+  onToggleDevMode,
   setIsLanguageMenuOpen,
   setIsSelectionTypeMenuOpen,
   setIsStatisticsRefreshRateMenuOpen,
@@ -362,6 +367,7 @@ export default function EditorOverlays({
   setSelectionType,
   setStatisticsRefreshRate,
   setMusicVolume,
+  setAudioCalibrationMs,
   setTapSoundVolume,
   setFlickSoundVolume,
   onBack,
@@ -632,6 +638,37 @@ export default function EditorOverlays({
           </div>
 
           <div className="space-y-5">
+            <div className="block">
+              <div className="mb-2 flex items-center justify-between text-sm">
+                <span className="text-neutral-300">{text.overlays.audioCalibration}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs text-neutral-500">
+                    {audioCalibrationMs > 0 ? '+' : ''}{Math.round(audioCalibrationMs)} ms
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAudioCalibrationMs(0)}
+                    disabled={audioCalibrationMs === 0}
+                    aria-label={text.overlays.audioCalibrationResetLabel}
+                    className="rounded-md border border-white/10 px-2 py-0.5 text-[11px] text-neutral-400 transition hover:border-white/20 hover:text-neutral-200 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {text.overlays.audioCalibrationReset}
+                  </button>
+                </div>
+              </div>
+              <input
+                type="range"
+                min={MIN_AUDIO_CALIBRATION_MS}
+                max={MAX_AUDIO_CALIBRATION_MS}
+                step="1"
+                value={audioCalibrationMs}
+                onChange={(e) => setAudioCalibrationMs(Number(e.target.value))}
+                aria-label={text.overlays.audioCalibration}
+                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-neutral-800 accent-indigo-500"
+              />
+              <p className="mt-2 text-xs text-neutral-500">{text.overlays.audioCalibrationDescription}</p>
+            </div>
+
             <label className="block">
               <div className="mb-2 flex items-center justify-between text-sm">
                 <span className="text-neutral-300">{text.overlays.musicVolume}</span>
@@ -640,7 +677,7 @@ export default function EditorOverlays({
               <input
                 type="range"
                 min="0"
-                max="2"
+                max="1"
                 step="0.01"
                 value={musicVolume}
                 onChange={(e) => setMusicVolume(Number(e.target.value))}
@@ -703,16 +740,6 @@ export default function EditorOverlays({
             ariaLabel={text.overlays.toggleVSync}
             onToggle={() => setIsVSyncEnabled((current) => !current)}
           />
-
-          <div className="mt-4">
-            <SettingsToggle
-              label={text.overlays.previewPrecompute}
-              description={text.overlays.previewPrecomputeDescription}
-              isEnabled={isPreviewPrecomputeEnabled}
-              ariaLabel={text.overlays.togglePreviewPrecompute}
-              onToggle={() => setIsPreviewPrecomputeEnabled((current) => !current)}
-            />
-          </div>
 
           <div className={`relative mt-4 rounded-2xl border border-white/10 bg-neutral-950/60 p-4 ${isStatisticsRefreshRateMenuOpen ? 'z-20' : 'z-0'}`}>
             <div className="mb-3">
@@ -783,6 +810,16 @@ export default function EditorOverlays({
           ariaLabel={text.overlays.toggleDr3FpPreview}
           onToggle={() => setIsDr3FpPreviewEnabled((current) => !current)}
         />
+
+        <div className="mt-4">
+          <SettingsToggle
+            label={text.overlays.devMode}
+            description={text.overlays.devModeDescription}
+            isEnabled={isDevModeEnabled}
+            ariaLabel={text.overlays.toggleDevMode}
+            onToggle={onToggleDevMode}
+          />
+        </div>
 
       </section>
     );

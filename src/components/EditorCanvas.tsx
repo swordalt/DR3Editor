@@ -4,9 +4,6 @@ import type { BpmChange, Note, ProjectData, SelectionBox, SpeedChange } from '..
 interface EditorCanvasState {
   isPlaying: boolean;
   currentTime: number;
-  playbackStartTime: number;
-  playbackStartPerformanceTime: number;
-  playbackAudioClockReadyTime: number;
   bpm: number;
   bpmChanges: BpmChange[];
   speedChanges: SpeedChange[];
@@ -30,7 +27,6 @@ interface EditorCanvasProps {
   timeDisplayRef: React.RefObject<HTMLDivElement | null>;
   progressBarRef: React.RefObject<HTMLInputElement | null>;
   isDraggingProgress: React.MutableRefObject<boolean>;
-  audioRef: React.RefObject<HTMLAudioElement | null>;
   isPreviewMode: boolean;
   onMouseDown: (e: React.MouseEvent<HTMLCanvasElement>) => void;
   onMouseMove: (e: React.MouseEvent<HTMLCanvasElement>) => void;

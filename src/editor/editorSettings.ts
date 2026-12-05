@@ -1,3 +1,4 @@
+import { VIEWER3D_DEFAULT_SETTINGS, type Viewer3DSettings } from '../viewer3d/embed';
 import { LANGUAGE_OPTIONS, type LanguageCode } from '../lang';
 
 export const DEFAULT_PIXELS_PER_BEAT = 150;
@@ -6,14 +7,17 @@ export const MAX_PIXELS_PER_BEAT = 500;
 export const EDITOR_SETTINGS_STORAGE_KEY = 'dancerail3-editor:settings';
 export const STATISTICS_REFRESH_RATE_OPTIONS = ['15fps', '30fps', '60fps', 'max'] as const;
 export const SELECTION_TYPE_OPTIONS = ['window', 'crossing'] as const;
-export const PREVIEW_DISPLAY_MODE_OPTIONS = ['2d', '3d'] as const;
-export const DEFAULT_PREVIEW_3D_TILT_DEGREES = 23.4;
-export const MIN_PREVIEW_3D_TILT_DEGREES = 12;
-export const MAX_PREVIEW_3D_TILT_DEGREES = 32;
+// Per-user compensation for the latency of whatever the audio actually comes out of. Nothing in
+// the editor can measure that -- once the avoidable in-app latency is gone, what is left is the
+// device, the driver and, on Bluetooth, 150-300ms of codec buffering -- so the user calibrates
+// it by ear. Positive means "the sound reaches me late", so the song is played that much earlier
+// against the chart. Stored per user rather than per project: it describes the listener's
+// hardware, not the song, and must never leak into an exported chart's #OFFSET=.
+export const MIN_AUDIO_CALIBRATION_MS = -500;
+export const MAX_AUDIO_CALIBRATION_MS = 500;
 
 export type StatisticsRefreshRate = typeof STATISTICS_REFRESH_RATE_OPTIONS[number];
 export type SelectionType = typeof SELECTION_TYPE_OPTIONS[number];
-export type PreviewDisplayMode = typeof PREVIEW_DISPLAY_MODE_OPTIONS[number];
 
 export interface EditorSettings {
   language: LanguageCode;
@@ -34,17 +38,9 @@ export interface EditorSettings {
   gridZoom: number;
   isXPositionGridEnabled: boolean;
   isOutOfBoundsPlacementEnabled: boolean;
-  isPreviewPrecomputeEnabled: boolean;
   pixelsPerBeat: number;
-  isPreviewSpritesEnabled: boolean;
-  isPreviewHitFxEnabled: boolean;
-  isPreviewChartSpeedChangesEnabled: boolean;
-  isPreviewCameraTiltEnabled: boolean;
-  isPreviewCameraMovementEnabled: boolean;
-  isPreviewNoteSpeedChangesEnabled: boolean;
-  isPreviewNoteAppearModeEnabled: boolean;
-  previewDisplayMode: PreviewDisplayMode;
-  preview3DTiltDegrees: number;
+  viewer3D: Viewer3DSettings;
+  audioCalibrationMs: number;
 }
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
@@ -66,17 +62,9 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   gridZoom: 4,
   isXPositionGridEnabled: true,
   isOutOfBoundsPlacementEnabled: false,
-  isPreviewPrecomputeEnabled: true,
   pixelsPerBeat: DEFAULT_PIXELS_PER_BEAT,
-  isPreviewSpritesEnabled: true,
-  isPreviewHitFxEnabled: false,
-  isPreviewChartSpeedChangesEnabled: true,
-  isPreviewCameraTiltEnabled: true,
-  isPreviewCameraMovementEnabled: true,
-  isPreviewNoteSpeedChangesEnabled: true,
-  isPreviewNoteAppearModeEnabled: true,
-  previewDisplayMode: '2d',
-  preview3DTiltDegrees: DEFAULT_PREVIEW_3D_TILT_DEGREES,
+  viewer3D: VIEWER3D_DEFAULT_SETTINGS,
+  audioCalibrationMs: 0,
 };
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => (
@@ -85,6 +73,19 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> => (
 
 const isValidVolume = (value: unknown): value is number => (
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 2
+);
+
+// Music plays through the element's own volume rather than a gain node (see Editor.tsx), and
+// HTMLMediaElement.volume is 0..1, so music cannot be boosted the way the hitsounds can.
+const isValidMusicVolume = (value: unknown): value is number => (
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
+);
+
+const isValidAudioCalibrationMs = (value: unknown): value is number => (
+  typeof value === 'number'
+  && Number.isFinite(value)
+  && value >= MIN_AUDIO_CALIBRATION_MS
+  && value <= MAX_AUDIO_CALIBRATION_MS
 );
 
 const isValidGridZoom = (value: unknown): value is number => (
@@ -110,22 +111,27 @@ const isValidSelectionType = (value: unknown): value is SelectionType => (
   SELECTION_TYPE_OPTIONS.includes(value as SelectionType)
 );
 
-const isValidPreviewDisplayMode = (value: unknown): value is PreviewDisplayMode => (
-  typeof value === 'string' &&
-  PREVIEW_DISPLAY_MODE_OPTIONS.includes(value as PreviewDisplayMode)
-);
-
-const isValidPreview3DTiltDegrees = (value: unknown): value is number => (
-  typeof value === 'number' &&
-  Number.isFinite(value) &&
-  value >= MIN_PREVIEW_3D_TILT_DEGREES &&
-  value <= MAX_PREVIEW_3D_TILT_DEGREES
-);
-
 const isValidLanguageCode = (value: unknown): value is LanguageCode => (
   typeof value === 'string' &&
   LANGUAGE_OPTIONS.some(option => option.id === value)
 );
+
+const readClampedNumber = (value: unknown, min: number, max: number, step: number, fallback: number) => (
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, Math.round(value / step) * step))
+    : fallback
+);
+
+const normalizeViewer3DSettings = (saved: Record<string, unknown>): Viewer3DSettings => {
+  const defaults = VIEWER3D_DEFAULT_SETTINGS;
+  return {
+    scrollSpeed: readClampedNumber(saved.scrollSpeed, 1, 15, 0.5, defaults.scrollSpeed),
+    tapArrowSize: readClampedNumber(saved.tapArrowSize, 1, 4, 1, defaults.tapArrowSize),
+    flickArrowSize: readClampedNumber(saved.flickArrowSize, 1, 4, 1, defaults.flickArrowSize),
+    arrowOpacity: readClampedNumber(saved.arrowOpacity, 0, 3, 1, defaults.arrowOpacity),
+    hitEffects: typeof saved.hitEffects === 'boolean' ? saved.hitEffects : defaults.hitEffects,
+  };
+};
 
 export const getStatisticsRefreshIntervalMs = (refreshRate: StatisticsRefreshRate) => {
   if (refreshRate === 'max') {
@@ -182,9 +188,11 @@ export const loadEditorSettings = (): EditorSettings => {
       statisticsRefreshRate: isValidStatisticsRefreshRate(parsedSettings.statisticsRefreshRate)
         ? parsedSettings.statisticsRefreshRate
         : DEFAULT_EDITOR_SETTINGS.statisticsRefreshRate,
-      musicVolume: isValidVolume(parsedSettings.musicVolume)
+      musicVolume: isValidMusicVolume(parsedSettings.musicVolume)
         ? parsedSettings.musicVolume
-        : DEFAULT_EDITOR_SETTINGS.musicVolume,
+        : Math.min(1, Math.max(0, isValidVolume(parsedSettings.musicVolume)
+          ? parsedSettings.musicVolume
+          : DEFAULT_EDITOR_SETTINGS.musicVolume)),
       tapSoundVolume: isValidVolume(parsedSettings.tapSoundVolume)
         ? parsedSettings.tapSoundVolume
         : DEFAULT_EDITOR_SETTINGS.tapSoundVolume,
@@ -200,39 +208,15 @@ export const loadEditorSettings = (): EditorSettings => {
       isOutOfBoundsPlacementEnabled: typeof parsedSettings.isOutOfBoundsPlacementEnabled === 'boolean'
         ? parsedSettings.isOutOfBoundsPlacementEnabled
         : DEFAULT_EDITOR_SETTINGS.isOutOfBoundsPlacementEnabled,
-      isPreviewPrecomputeEnabled: typeof parsedSettings.isPreviewPrecomputeEnabled === 'boolean'
-        ? parsedSettings.isPreviewPrecomputeEnabled
-        : DEFAULT_EDITOR_SETTINGS.isPreviewPrecomputeEnabled,
       pixelsPerBeat: isValidPixelsPerBeat(parsedSettings.pixelsPerBeat)
         ? parsedSettings.pixelsPerBeat
         : DEFAULT_EDITOR_SETTINGS.pixelsPerBeat,
-      isPreviewSpritesEnabled: typeof parsedSettings.isPreviewSpritesEnabled === 'boolean'
-        ? parsedSettings.isPreviewSpritesEnabled
-        : DEFAULT_EDITOR_SETTINGS.isPreviewSpritesEnabled,
-      isPreviewHitFxEnabled: typeof parsedSettings.isPreviewHitFxEnabled === 'boolean'
-        ? parsedSettings.isPreviewHitFxEnabled
-        : DEFAULT_EDITOR_SETTINGS.isPreviewHitFxEnabled,
-      isPreviewChartSpeedChangesEnabled: typeof parsedSettings.isPreviewChartSpeedChangesEnabled === 'boolean'
-        ? parsedSettings.isPreviewChartSpeedChangesEnabled
-        : DEFAULT_EDITOR_SETTINGS.isPreviewChartSpeedChangesEnabled,
-      isPreviewCameraTiltEnabled: typeof parsedSettings.isPreviewCameraTiltEnabled === 'boolean'
-        ? parsedSettings.isPreviewCameraTiltEnabled
-        : DEFAULT_EDITOR_SETTINGS.isPreviewCameraTiltEnabled,
-      isPreviewCameraMovementEnabled: typeof parsedSettings.isPreviewCameraMovementEnabled === 'boolean'
-        ? parsedSettings.isPreviewCameraMovementEnabled
-        : DEFAULT_EDITOR_SETTINGS.isPreviewCameraMovementEnabled,
-      isPreviewNoteSpeedChangesEnabled: typeof parsedSettings.isPreviewNoteSpeedChangesEnabled === 'boolean'
-        ? parsedSettings.isPreviewNoteSpeedChangesEnabled
-        : DEFAULT_EDITOR_SETTINGS.isPreviewNoteSpeedChangesEnabled,
-      isPreviewNoteAppearModeEnabled: typeof parsedSettings.isPreviewNoteAppearModeEnabled === 'boolean'
-        ? parsedSettings.isPreviewNoteAppearModeEnabled
-        : DEFAULT_EDITOR_SETTINGS.isPreviewNoteAppearModeEnabled,
-      previewDisplayMode: isValidPreviewDisplayMode(parsedSettings.previewDisplayMode)
-        ? parsedSettings.previewDisplayMode
-        : DEFAULT_EDITOR_SETTINGS.previewDisplayMode,
-      preview3DTiltDegrees: isValidPreview3DTiltDegrees(parsedSettings.preview3DTiltDegrees)
-        ? parsedSettings.preview3DTiltDegrees
-        : DEFAULT_EDITOR_SETTINGS.preview3DTiltDegrees,
+      viewer3D: normalizeViewer3DSettings(
+        isPlainRecord(parsedSettings.viewer3D) ? parsedSettings.viewer3D : {},
+      ),
+      audioCalibrationMs: isValidAudioCalibrationMs(parsedSettings.audioCalibrationMs)
+        ? parsedSettings.audioCalibrationMs
+        : DEFAULT_EDITOR_SETTINGS.audioCalibrationMs,
     };
   } catch {
     return DEFAULT_EDITOR_SETTINGS;

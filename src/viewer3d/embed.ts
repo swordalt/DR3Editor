@@ -1,0 +1,339 @@
+/**
+ * Embeddable DR3Viewer Web: the 3D playfield, HUD, spectrum and hit effects drawn into a caller's
+ * canvas. Ported from dr3viewer-web's main.js without its page UI. The viewer owns no audio: the
+ * caller supplies the song clock and plays hitsounds itself.
+ */
+import { parseChart, prepareChart } from './chart.js';
+import { ARROR_ALPHA_RANGE, ARROR_SIZE_RANGE, arrorStyle, DEFAULTS, Playfield } from './playfield.js';
+import { SceneRenderer } from './renderer.js';
+import { Spectrum } from './spectrum.js';
+import { Hud } from './hud.js';
+import { loadImage } from './ui-canvas.js';
+import { HitEffects, JudgeSprites } from './particles.js';
+
+export interface Viewer3DSettings {
+  /** 1-15, the game's labelled scroll speed. */
+  scrollSpeed: number;
+  /** 1-4, the game's tap arrow size slider. */
+  tapArrowSize: number;
+  /** 1-4, the game's flick arrow size slider. */
+  flickArrowSize: number;
+  /** 0-3, the game's arrow alpha slider (drawn at value / 3). */
+  arrowOpacity: number;
+  /** Hit particles on/off; the PERFECT text always shows. */
+  hitEffects: boolean;
+}
+
+export interface Viewer3DChartMeta {
+  title?: string;
+  artist?: string;
+  tier?: number;
+}
+
+export interface Viewer3D {
+  /** Resolves once every asset has loaded and the renderer is warmed up. Rejects if loading fails. */
+  ready: Promise<void>;
+  /**
+   * Parses and shows a chart. Returns an error message (and keeps showing the last good chart) if it
+   * cannot be read, or null on success. Callable before `ready`: the chart is shown once loaded.
+   */
+  setChartText(text: string, meta?: Viewer3DChartMeta): string | null;
+  setSettings(s: Partial<Viewer3DSettings>): void;
+  /**
+   * The decoded song, for the spectrum bars. `bufferOffsetMs` is the buffer position at song time 0
+   * (the mp3 encoder delay the clock already subtracts); the spectrum samples at clock + offset.
+   */
+  setAudioBuffer(buf: AudioBuffer | null, bufferOffsetMs?: number): void;
+  /** Starts the viewer's own requestAnimationFrame loop. */
+  start(): void;
+  /** Stops the frame loop (the last frame stays on the canvas). */
+  stop(): void;
+  /** CSS-pixel size of the canvas; pixelRatio defaults to devicePixelRatio, capped at 2. */
+  resize(width: number, height: number, pixelRatio?: number): void;
+  /** Stops the loop and frees every GPU resource, including the WebGL context. */
+  dispose(): void;
+}
+
+export interface Viewer3DOptions {
+  canvas: HTMLCanvasElement;
+  /** Base URL of the viewer assets, ending in '/', e.g. import.meta.env.BASE_URL + 'viewer3d-assets/'. */
+  assetBase: string;
+  /** Song time in ms (audio buffer position minus encoder delay). */
+  clock: () => number;
+  isPlaying: () => boolean;
+}
+
+export const VIEWER3D_DEFAULT_SETTINGS: Viewer3DSettings = {
+  scrollSpeed: 6,
+  tapArrowSize: DEFAULTS.tapSize,
+  flickArrowSize: DEFAULTS.flickSize,
+  arrowOpacity: DEFAULTS.tapAlpha,
+  hitEffects: true,
+};
+
+// A chart with no notes, so the stage renders before any chart is loaded.
+const EMPTY_CHART = '#OFFSET=0;\n#BEAT=1;\n#BPM_NUMBER=1;\n#BPM [0]=120;\n#BPMS[0]=0;\n';
+// The song's own volumeScale (AUDIO_DEFAULTS in the viewer), which the spectrum is calibrated to.
+const MUSIC_VOLUME_SCALE = 0.5;
+// While a tab is hidden rAF stops but the song keeps playing; a frame that jumps further than this
+// is a seek, not a step, or every skipped note would be judged (and spawn effects) at once.
+const MAX_STEP_MS = 250;
+
+const clamp = (v: unknown, lo: number, hi: number, step: number, fallback: number) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n / step) * step)) : fallback;
+};
+
+function normalizeSettings(s: Viewer3DSettings): Viewer3DSettings {
+  const d = VIEWER3D_DEFAULT_SETTINGS;
+  const [sizeLo, sizeHi] = ARROR_SIZE_RANGE as [number, number];
+  const [alphaLo, alphaHi] = ARROR_ALPHA_RANGE as [number, number];
+  return {
+    scrollSpeed: clamp(s.scrollSpeed, 1, 15, 0.5, d.scrollSpeed),
+    tapArrowSize: clamp(s.tapArrowSize, sizeLo, sizeHi, 1, d.tapArrowSize),
+    flickArrowSize: clamp(s.flickArrowSize, sizeLo, sizeHi, 1, d.flickArrowSize),
+    arrowOpacity: clamp(s.arrowOpacity, alphaLo, alphaHi, 1, d.arrowOpacity),
+    hitEffects: typeof s.hitEffects === 'boolean' ? s.hitEffects : d.hitEffects,
+  };
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- the vendored viewer modules are untyped JS */
+export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
+  const { canvas, assetBase, clock, isPlaying } = opts;
+  const songMs = () => {
+    const t = clock();
+    return Number.isFinite(t) ? t : 0;
+  };
+
+  const renderer: any = new SceneRenderer(canvas);
+  const hud: any = new Hud(renderer);
+  const hitEffects: any = new HitEffects(renderer.mainRoot);
+  const judgeSprites: any = new JudgeSprites(renderer.mainRoot);
+
+  let loaded = false;
+  let disposed = false;
+  let rafId = 0;
+  let running = false;
+  let placeholderCover: HTMLImageElement | null = null;
+  let size: [number, number, number] | null = null; // applied once the stage is built
+  let stageBuilt = false;
+
+  let settings = { ...VIEWER3D_DEFAULT_SETTINGS };
+  const playfieldSettings: any = { ...DEFAULTS }; // for playfields made later
+  let playfield: any = null;
+  let chartDuration = 0; // ms, for the HUD progress slider when no audio is set
+  let pendingChart: { text: string; meta?: Viewer3DChartMeta } | null = null;
+  let lastMeta: Viewer3DChartMeta = {};
+
+  let audioBuffer: AudioBuffer | null = null;
+  let bufferOffsetMs = 0;
+  let spectrum: any = null;
+
+  // Judge() under autoplay: every note is a PERFECT-J, with the hit effect for its kind.
+  const onJudge = (note: any, x: number) => {
+    judgeSprites.spawn('perfectJ', x);
+    hitEffects.spawn(note.kind, x, note.width);
+  };
+  const clearEffects = () => {
+    hitEffects.clear();
+    judgeSprites.clear();
+  };
+
+  const applySettings = () => {
+    if (!playfield) return;
+    playfield.setNoteSpeed(settings.scrollSpeed * 2); // the game's noteSpeed is twice the labelled speed
+    const style = arrorStyle(settings.tapArrowSize, settings.flickArrowSize, settings.arrowOpacity);
+    Object.assign(playfieldSettings, style);
+    playfield.setArrorStyle(style);
+    hitEffects.enabled = settings.hitEffects;
+    if (!settings.hitEffects) hitEffects.clear();
+  };
+
+  /** Builds the playfield for a chart (loadTier without the audio). Throws if the chart is unreadable. */
+  const showChart = (text: string, meta: Viewer3DChartMeta = {}) => {
+    const chart: any = prepareChart(parseChart(text));
+    const next: any = new Playfield(chart, playfieldSettings);
+    playfield = next;
+    playfield.onJudge = onJudge;
+    lastMeta = meta;
+    chartDuration = Math.max(0, chart.lastNoteTime);
+    clearEffects();
+    applySettings();
+    const now = songMs();
+    playfield.seek(now);
+    prevSongMs = now;
+    hud.setSong({
+      title: meta.title ?? '',
+      artist: meta.artist ?? '',
+      tier: meta.tier ?? 0,
+      cover: placeholderCover,
+      noteTimes: chart.notes.map((n: any) => n.ms),
+    });
+    hud.resetCounts(now);
+  };
+
+  const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+  // --- frame loop (main.js frame()) ---
+  let last = 0;
+  let prevSongMs = 0;
+  const frame = (nowWall: number) => {
+    rafId = 0;
+    if (!running || disposed) return;
+    rafId = requestAnimationFrame(frame);
+    const dt = last ? Math.min(0.1, (nowWall - last) / 1000) : 0;
+    last = nowWall;
+    if (!loaded || !playfield) return;
+    const playing = isPlaying();
+    const now = songMs();
+    // A jump forward past one frame's worth, or any step backwards, is a seek: re-place every note
+    // instead of stepping, and drop the effects of the time left behind.
+    if (now > prevSongMs + MAX_STEP_MS || now < prevSongMs - 1) {
+      clearEffects();
+      playfield.seek(now);
+    } else {
+      playfield.update(now, dt);
+    }
+    prevSongMs = now;
+    const durationMs = audioBuffer ? audioBuffer.duration * 1000 - bufferOffsetMs : chartDuration;
+    hud.update(now, dt, durationMs > 0 ? Math.min(1, Math.max(0, now / durationMs)) : 0);
+    if (spectrum) {
+      const seconds = playing && audioBuffer ? (now + bufferOffsetMs) / 1000 : null;
+      renderer.setSpectrum(spectrum.update(audioBuffer, null, seconds, dt, MUSIC_VOLUME_SCALE));
+    }
+    // Effects run on game time: frozen while paused, like the rest of the scene.
+    const effectDt = playing ? dt : 0;
+    hitEffects.update(effectDt);
+    judgeSprites.update(effectDt);
+    renderer.drawFrame(playfield, (camera: unknown) => {
+      hitEffects.draw(camera);
+      judgeSprites.draw();
+    });
+  };
+
+  const disposeAll = () => {
+    hitEffects.dispose();
+    judgeSprites.dispose();
+    hud.dispose();
+    renderer.dispose();
+  };
+  // Assets that finished loading after dispose() were attached to the scenes; free them too.
+  const lateCleanup = () => {
+    hitEffects.dispose();
+    judgeSprites.dispose();
+    renderer.dispose();
+  };
+
+  const ready = (async () => {
+    const json = (path: string) =>
+      fetch(`${assetBase}${path}`).then((r) => {
+        if (!r.ok) throw new Error(`failed to load ${assetBase}${path} (${r.status})`);
+        return r.json();
+      });
+    const [manifest, hudLayout] = await Promise.all([json('manifest.json'), json('hud.json')]);
+    if (disposed) return lateCleanup();
+    await Promise.all([
+      renderer.load(manifest, assetBase),
+      hud.load(hudLayout, manifest, assetBase),
+      hitEffects.load(manifest, assetBase, loadImage),
+      judgeSprites.load(manifest.judge, assetBase, loadImage),
+      loadImage(`${assetBase}${manifest.placeholderCover}`).then(
+        (img) => { placeholderCover = img; },
+        () => {},
+      ),
+    ]);
+    if (disposed) return lateCleanup();
+    stageBuilt = true;
+    if (size) renderer.resize(...size);
+    await renderer.warmUp();
+    if (disposed) return lateCleanup();
+    loaded = true;
+    showChart(EMPTY_CHART);
+    if (pendingChart) {
+      const { text, meta } = pendingChart;
+      pendingChart = null;
+      try {
+        showChart(text, meta);
+      } catch (e) {
+        console.warn(`Viewer3D: chart could not be read: ${errorMessage(e)}`);
+      }
+    }
+  })();
+  // A failed load is reported through `ready`; keep it from also surfacing as unhandled.
+  ready.catch(() => {});
+
+  const viewer: Viewer3D = {
+    ready,
+
+    setChartText(text, meta) {
+      if (disposed) return 'viewer disposed';
+      if (!loaded) {
+        // Validate now so the caller still gets the error; show it once assets are in.
+        try {
+          prepareChart(parseChart(text));
+        } catch (e) {
+          return errorMessage(e);
+        }
+        pendingChart = { text, meta };
+        return null;
+      }
+      try {
+        showChart(text, meta ?? lastMeta);
+        return null;
+      } catch (e) {
+        return errorMessage(e);
+      }
+    },
+
+    setSettings(s) {
+      settings = normalizeSettings({ ...settings, ...s });
+      applySettings();
+    },
+
+    setAudioBuffer(buf, offsetMs = 0) {
+      audioBuffer = buf;
+      bufferOffsetMs = Number.isFinite(offsetMs) ? offsetMs : 0;
+      if (!buf) {
+        spectrum = null;
+        renderer.setSpectrum?.(new Float32Array(31));
+      } else if (!spectrum || spectrum.sampleRate !== buf.sampleRate) {
+        spectrum = new Spectrum(buf.sampleRate);
+        spectrum.sampleRate = buf.sampleRate;
+      }
+    },
+
+    start() {
+      if (running || disposed) return;
+      running = true;
+      last = 0;
+      prevSongMs = songMs();
+      if (loaded && playfield) playfield.seek(prevSongMs);
+      rafId = requestAnimationFrame(frame);
+    },
+
+    stop() {
+      running = false;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+    },
+
+    resize(width, height, pixelRatio) {
+      if (disposed) return lateCleanup();
+      const dpr = pixelRatio ?? Math.min(canvas.ownerDocument?.defaultView?.devicePixelRatio || 1, 2);
+      size = [Math.max(1, Math.round(width)), Math.max(1, Math.round(height)), dpr];
+      if (stageBuilt) renderer.resize(...size);
+    },
+
+    dispose() {
+      if (disposed) return lateCleanup();
+      viewer.stop();
+      disposed = true;
+      pendingChart = null;
+      playfield = null;
+      audioBuffer = null;
+      spectrum = null;
+      disposeAll();
+    },
+  };
+  return viewer;
+}

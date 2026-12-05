@@ -11,7 +11,7 @@ The majority of controls and keybinds are identical to DRMaker. Click the ? butt
 
 ## Features
 - Full support for the official format. (New 25-27 note types.)
-- Preview Mode; top-down recreation of DanceRail3 with camera movement, NSC, Appear Mode.
+- Preview Mode; 3D recreation of DanceRail3 powered by DR3Viewer Web, updated live as you edit.
 - Export for DanceRail3Viewer/DR3FV.
 - Audio converter (to .OGG).
 - Curved note/SC generator.

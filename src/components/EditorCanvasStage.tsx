@@ -1,7 +1,9 @@
+import Viewer3DStage from './Viewer3DStage';
 import EditorCanvas from './EditorCanvas';
 
 export default function EditorCanvasStage(props: any) {
   const {
+    viewer3DStageProps,
     containerRef,
     handleWheel,
     projectData,
@@ -19,7 +21,6 @@ export default function EditorCanvasStage(props: any) {
     timeDisplayRef,
     progressBarRef,
     isDraggingProgress,
-    audioRef,
     isPreviewMode,
     handleCanvasMouseDown,
     handleCanvasMouseMove,
@@ -59,7 +60,6 @@ export default function EditorCanvasStage(props: any) {
           timeDisplayRef={timeDisplayRef}
           progressBarRef={progressBarRef}
           isDraggingProgress={isDraggingProgress}
-          audioRef={audioRef}
           isPreviewMode={isPreviewMode}
           onMouseDown={handleCanvasMouseDown}
           onMouseMove={handleCanvasMouseMove}
@@ -82,6 +82,7 @@ export default function EditorCanvasStage(props: any) {
           onContextMenu={handleContextMenu}
         />
       )}
+      {projectData && <Viewer3DStage {...viewer3DStageProps} />}
     </section>
   );
 }

@@ -55,13 +55,6 @@ export interface EditorProps {
 export interface EditorRuntimeState {
   isPlaying: boolean;
   currentTime: number;
-  playbackStartTime: number;
-  playbackStartPerformanceTime: number;
-  playbackAudioClockReadyTime: number;
-  // True while playback has been requested but the music has not started sounding yet (the
-  // seek/play/ready handshake is still in flight). The playback clock must stay frozen during
-  // this window, otherwise hitsounds get scheduled for chart time the song has not reached.
-  isPlaybackClockPending: boolean;
   playbackSpeed: number;
   bpm: number;
   bpmChanges: BpmChange[];
@@ -81,64 +74,6 @@ export interface SpeedDistancePoint {
   speed: number;
 }
 
-export interface PreviewNoteSpeedKeyframe {
-  time: number;
-  value: number;
-}
-
-export interface PreviewNotePosition {
-  x: number;
-  y: number;
-  scale: number;
-}
-
-export type PreviewNoteSpeed =
-  | { kind: 'multiplier'; multiplier: number }
-  | { kind: 'curve'; keyframes: PreviewNoteSpeedKeyframe[] };
-
-export interface PreviewNoteRenderEntry {
-  note: Note;
-  beat: number;
-  timepos: number;
-  playbackTime: number;
-  distance: number;
-  noteSpeed: PreviewNoteSpeed;
-}
-
-export interface PreviewHoldConnectorSegment {
-  note: Note;
-  parentNote: Note;
-  noteBeat: number;
-  parentBeat: number;
-  noteTimepos: number;
-  parentTimepos: number;
-  notePlaybackTime: number;
-  parentPlaybackTime: number;
-  noteDistance: number;
-  parentDistance: number;
-  noteSpeed: PreviewNoteSpeed;
-  parentSpeed: PreviewNoteSpeed;
-  minDistance: number;
-  maxDistance: number;
-}
-
-export interface PreviewJudgementNoteEntry {
-  id: number;
-  time: number;
-  type: number;
-  lane: number;
-  width: number;
-}
-
-export interface PreviewHitFxEvent {
-  id: string;
-  noteId: number;
-  time: number;
-  type: number;
-  lane: number;
-  width: number;
-}
-
 export interface PreviewCameraMovementSegment {
   startTime: number;
   endTime: number;
@@ -150,24 +85,6 @@ export interface PreviewCameraMovementInterval {
   endTime: number;
   offsetAtStart: number;
   slope: number;
-}
-
-export interface PreviewCameraTiltSegment {
-  startTime: number;
-  endTime: number;
-  startTimepos: number;
-  endTimepos: number;
-  parentTiltDegrees: number;
-  noteTiltDegrees: number;
-}
-
-export interface PreviewCameraTiltInterval {
-  startTime: number;
-  endTime: number;
-  startTimepos: number;
-  endTimepos: number;
-  tiltAtStartDegrees: number;
-  slopeDegreesPerSecond: number;
 }
 
 export interface HitSoundEvent {

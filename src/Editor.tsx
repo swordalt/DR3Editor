@@ -1,26 +1,17 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { convertBpmChangesToTime, createTimeposIndex, getActiveChange, getBeatAtTime, getBpmChangeTimepos, getTimeAtBeat, formatTime } from './utils/editorUtils';
 import EditorLayout from './components/EditorLayout';
+import type { Viewer3DSettings } from './viewer3d/embed';
 import EditorFilePreviewModal from './components/EditorFilePreviewModal';
 import type { NoteMultiEditCondition, NoteMultiEditRequest, NoteMultiEditResult } from './components/EditorNoteMultiEditModal';
 import type { CameraRotationToolKeyframe, CameraRotationToolRequest, CameraRotationToolResult } from './components/EditorCameraRotationToolModal';
-import { NOTE_TYPES, AVAILABLE_NOTE_TYPES, HOLD_CONNECTOR_TYPES, HOLD_CENTER_TYPES, HOLD_END_TYPES, HOLD_START_TYPES, UNKNOWN_NOTE_TYPE, canTypeHaveParent, getConnectorFill, isOfficialNoteSpeedLockedType, shouldOmitParentForType } from './constants/editorConstants';
+import { NOTE_TYPES, AVAILABLE_NOTE_TYPES, HOLD_CONNECTOR_TYPES, HOLD_CENTER_TYPES, HOLD_END_TYPES, HOLD_START_TYPES, UNKNOWN_NOTE_TYPE, canTypeHaveParent, getConnectorFill, shouldOmitParentForType } from './constants/editorConstants';
 import type { BpmChange, EditorFormData, EditorMode, Note, ProjectData, SelectionBox, SpeedChange, TimedBpmChange } from './types/editorTypes';
 import type { ExportFormat } from './types/exportTypes';
 import { createExportZipInWorker, warmExportWorker } from './utils/exportWorkerClient';
 import { convertAudioFileToOgg, isOggAudioFile } from './utils/audioOggConversion';
 import { buildLevelText, parseValidatedLevelText } from './utils/levelFormat';
-import { applyAudioPlaybackSpeed } from './editor/audioPlayback';
-import {
-  DEFAULT_AUDIO_TIMING_CORRECTION,
-  getCorrectedAudioDuration,
-  getInitialAudioTimingCorrection,
-  getMediaTimeFromPlaybackTime,
-  getPlaybackTimeFromMediaTime,
-  isMp3AudioFile,
-  readAudioTimingCorrection,
-  type AudioTimingCorrection,
-} from './editor/audioTiming';
+import { SongClock } from './editor/songClock';
 import {
   MAX_OPERATION_HISTORY_ENTRIES,
   type OperationHistoryEntry,
@@ -35,40 +26,23 @@ import {
   operationCategoryStyles,
 } from './editor/editorHistory';
 import {
+  MAX_AUDIO_CALIBRATION_MS,
   MAX_PIXELS_PER_BEAT,
+  MIN_AUDIO_CALIBRATION_MS,
   MIN_PIXELS_PER_BEAT,
-  type PreviewDisplayMode,
   type SelectionType,
   type StatisticsRefreshRate,
   getStatisticsRefreshIntervalMs,
   loadEditorSettings,
   saveEditorSettings,
 } from './editor/editorSettings';
-import { buildNoteRenderIndex, findFirstNoteBeatEntryIndexAfter, getHoldConnectorSegmentsInRange, getNoteBeatEntriesInRange, getNoteBeatEntriesInViewport, getNoteBeatEntryCountBeforeBeat } from './editor/noteRenderIndex';
+import { getDevMode, setDevMode, subscribeToDevMode } from './editor/editorDevMode';
+import { buildNoteRenderIndex, getHoldConnectorSegmentsInRange, getNoteBeatEntriesInRange, getNoteBeatEntriesInViewport } from './editor/noteRenderIndex';
 import { findChartIssues, type ChartIssue } from './editor/chartIssues';
 import { stripInputWhitespace } from './utils/inputSanitization';
 
 import {
-  APPEAR_MODE_ENTRY_DISTANCE,
-  APPEAR_MODE_H_ENTRY_PROGRESS_EXPONENT,
-  APPEAR_MODE_H_FLY_DOWN_PIXELS,
-  APPEAR_MODE_H_START_SCALE,
   APPEAR_MODE_OPTIONS,
-  APPEAR_MODE_P_NSC,
-  APPEAR_MODE_P_RENDER_DISTANCE,
-  APPEAR_MODE_SIDE_ENTRY_MULTIPLIER,
-  AUDIO_CLOCK_HANDOFF_DELAY_MS,
-  AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS,
-  AUDIO_SEEK_TIMEOUT_MS,
-  AUDIO_SCROLL_SEEK_DEBOUNCE_MS,
-  AUDIO_SEEK_MISMATCH_TOLERANCE_SECONDS,
-  PLAYBACK_SYNC_VERIFY_INTERVAL_MS,
-  PLAYBACK_SYNC_VERIFY_SAMPLES,
-  PLAYBACK_SYNC_TOLERANCE_SECONDS,
-  PLAYBACK_SYNC_VERIFY_MAX_WAITS,
-  PLAYBACK_SYNC_MONITOR_INTERVAL_MS,
-  PLAYBACK_SYNC_MONITOR_SAMPLES,
-  PLAYBACK_SYNC_MONITOR_TOLERANCE_SECONDS,
   CURVE_EASINGS_BY_ID,
   CURVE_EASING_FAMILY_OPTIONS,
   CURVE_EASING_TYPE_OPTIONS,
@@ -79,9 +53,7 @@ import {
   PERFORMANCE_STATS_UPDATE_INTERVAL_MS,
   PINK_HOLD_CENTER_TYPE,
   PINK_HOLD_END_TYPE,
-  PREVIEW_CONNECTOR_TILT_ACTIVE_EASE_SPEED,
   PREVIEW_CONNECTOR_TILT_DIVISOR,
-  PREVIEW_CONNECTOR_TILT_RETURN_EASE_SPEED,
   SIDE_PANEL_TRANSITION_MS,
   SNAP_EPSILON,
   X_POSITION_COUNT,
@@ -99,40 +71,15 @@ import type {
   HitSoundEvent,
   HoverPreview,
   PendingDragUpdate,
-  PreviewCameraTiltInterval,
-  PreviewCameraTiltSegment,
-  PreviewHitFxEvent,
-  PreviewHoldConnectorSegment,
-  PreviewNoteRenderEntry,
-  PreviewNoteSpeed,
-  SpeedDistancePoint,
 } from './editor/editorLocalTypes';
 import { getTierBadge } from './editor/editorMetadata';
 import { getBeatAtTimepos, getBeatsPerMeasureAtBeat, getCurveSnapBeatsBetween, getIndicatorKeyAtBeat, snapBeatToMeasureDivision } from './editor/editorTiming';
-import {
-  buildPreviewCameraMovementIntervals,
-  buildPreviewCameraTiltIntervals,
-  buildSpeedDistanceIndex,
-  comparePreviewNoteRenderEntries,
-  findFirstPreviewJudgementNoteIndex,
-  getPreviewCameraTiltState,
-  getPreviewCameraXPositionOffset,
-  getPreviewComboAtTime,
-  getPreviewConnectorSegmentsInDistanceRange,
-  getPreviewNoteEntriesInDistanceRange,
-  getPreviewNoteEntriesInViewport,
-  getPreviewNoteVisualDistance,
-  getPreviewAppearModePosition,
-  getSpeedDistanceAtTimepos,
-  parsePreviewNoteSpeed,
-} from './editor/previewPlayback';
-import { SOUND_URLS, getHitSoundVolume, musicAudioGraphs, type MusicAudioGraph } from './editor/editorAudioAssets';
+import { SOUND_URLS, getHitSoundVolume } from './editor/editorAudioAssets';
 import { formatByteSize } from './editor/editorFileHelpers';
 import { getMirroredNoteLane } from './editor/editorNoteTransforms';
 import { buildChartProjectFiles, type ChartProjectFileDetails, type ChartProjectFileEntry } from './editor/chartProjectFiles';
 import { calculateChartProjectFileDetailsInWorker } from './utils/chartProjectFilesWorkerClient';
-import { buildChartStatisticsIndex, calculateChartStatistics, EMPTY_CHART_STATISTICS_INDEX, type ChartStatisticsIndex } from './editor/chartStatistics';
-import { PREVIEW_NOTE_ARROW_URLS, PREVIEW_NOTE_TEXTURE_URLS } from './editor/previewNoteSprites';
+import { buildChartStatisticsIndex, calculateChartStatistics, EMPTY_CHART_STATISTICS_INDEX } from './editor/chartStatistics';
 import {
   METADATA_REQUIRED_FIELDS,
   getInvalidMetadataFields,
@@ -147,18 +94,6 @@ import {
   DR3FP_PREVIEW_RECEIVER_ORIGIN,
   DR3FP_PREVIEW_RECEIVER_POLL_MS,
   DR3FP_PREVIEW_RECEIVER_TIMEOUT_MS,
-  PREVIEW_3D_CAMERA_BASE_Z,
-  PREVIEW_3D_CAMERA_EASE_PER_SECOND,
-  PREVIEW_3D_CAMERA_Y_OFFSET_PER_HEIGHT,
-  PREVIEW_3D_CAMERA_Z_PER_HEIGHT,
-  PREVIEW_3D_CONNECTOR_CLIP_PADDING,
-  PREVIEW_3D_CONNECTOR_MAX_SEGMENT_HEIGHT,
-  PREVIEW_3D_FAR_DISTANCE_MULTIPLIER,
-  PREVIEW_3D_HORIZON_VIEWPORT_MULTIPLIER,
-  PREVIEW_3D_MAX_GRID_WIDTH_RATIO,
-  PREVIEW_3D_NEAR_SPEED_MULTIPLIER,
-} from './editor/preview3DConstants';
-import {
   DR3FP_PREVIEW_STATUS,
   Dr3FpPreviewError,
   createDr3FpPreviewFailureStatus,
@@ -186,18 +121,18 @@ const getOffsetInSeconds = (offset: string | number) => {
   return Number.isFinite(parsedOffset) ? parsedOffset / 1000 : 0;
 };
 
+// The chart's own #OFFSET= plus the user's device-latency calibration. Everything that converts
+// between chart time and media time goes through this, so the two are applied together and in
+// one place; only the chart half is ever exported. A positive calibration means the user hears
+// the sound late, so the song has to run that much earlier against the chart -- which is exactly
+// what adding to the offset does, since media time = chart time - offset.
+const getCalibratedOffsetInSeconds = (offset: string | number, calibrationMs: number) => (
+  getOffsetInSeconds(offset) + (Number.isFinite(calibrationMs) ? calibrationMs / 1000 : 0)
+);
+
 const getValidAudioDuration = (duration: number) => (
   Number.isFinite(duration) && duration > 0 ? duration : 0
 );
-
-const getFrameRateStableEase = (speedPerSecond: number, elapsedMs: number) => {
-  const elapsedSeconds = Math.max(0, elapsedMs) / 1000;
-  if (elapsedSeconds <= 0 || speedPerSecond <= 0) {
-    return 0;
-  }
-
-  return Math.min(1, 1 - Math.exp(-speedPerSecond * elapsedSeconds));
-};
 
 const clampNoteLaneToBounds = (lane: number, width: number) => {
   const normalizedWidth = Number.isFinite(width) ? Math.max(0, width) : 0;
@@ -205,49 +140,9 @@ const clampNoteLaneToBounds = (lane: number, width: number) => {
   return Math.max(0, Math.min(maximumLane, lane));
 };
 
-const getPreviewNoteSpeedSource = (
-  note: Note,
-  isOfficialChartFormat: boolean,
-  isPreviewNoteSpeedChangesEnabled: boolean,
-  isPreviewNoteAppearModeEnabled: boolean,
-) => {
-  if (!isPreviewNoteSpeedChangesEnabled) {
-    return undefined;
-  }
-
-  if (isOfficialChartFormat && isOfficialNoteSpeedLockedType(note.type)) {
-    return undefined;
-  }
-
-  return isPreviewNoteAppearModeEnabled && note.appearMode === 'P'
-    ? APPEAR_MODE_P_NSC
-    : note.speed;
-};
-
-const getPreviewConnectorParentSpeedSource = (
-  note: Note,
-  isOfficialChartFormat: boolean,
-  isPreviewNoteSpeedChangesEnabled: boolean,
-  isPreviewNoteAppearModeEnabled: boolean,
-) => (
-  isOfficialChartFormat
-    ? undefined
-    : getPreviewNoteSpeedSource(
-        note,
-        isOfficialChartFormat,
-        isPreviewNoteSpeedChangesEnabled,
-        isPreviewNoteAppearModeEnabled,
-      )
-);
 const text = translations;
 const EDITOR_NOTE_JUDGEMENT_OVERLAY_DURATION_SECONDS = 0.25;
 const EDITOR_NOTE_JUDGEMENT_OVERLAY_MAX_ALPHA = 0.75;
-const PREVIEW_HIT_FX_DURATION_SECONDS = 0.36;
-const PREVIEW_HIT_FX_REFERENCE_WIDTH = 2;
-const PREVIEW_HIT_FX_FRAME_COUNT = 12;
-const PREVIEW_HIT_FX_CACHE_MAX_ENTRIES = 192;
-const PREVIEW_HIT_FX_GOLD = '#ffd45a';
-const PREVIEW_HIT_FX_WHITE = '#ffffff';
 
 const createDr3FpPreviewLogEntry = (message: string, detail?: string): Dr3FpPreviewLogEntry => ({
   id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -264,59 +159,11 @@ const getRequiredMetadataTouchedFields = () => Object.fromEntries(
   METADATA_REQUIRED_FIELDS.map(field => [field, true]),
 ) as MetadataTouchedFields;
 
-interface PreviewModePrecomputeCache {
-  notes: Note[];
-  speedChanges: SpeedChange[];
-  bpmChanges: BpmChange[];
-  playbackSpeedDistanceIndex: SpeedDistancePoint[];
-  cameraTiltSegments: PreviewCameraTiltSegment[];
-  chartStatisticsIndex: ChartStatisticsIndex;
-  cameraTiltIntervals: PreviewCameraTiltInterval[];
-}
-
-interface PreviewCanvasCacheKey {
-  notes: Note[];
-  bpmChanges: BpmChange[];
-  speedChanges: SpeedChange[];
-  previewSpeedChanges: SpeedChange[];
-  isPreviewNoteSpeedChangesEnabled: boolean;
-  isPreviewNoteAppearModeEnabled: boolean;
-  usesOfficialPreviewRules: boolean;
-}
-
 interface BeatIndexedEntry<T> {
   beat: number;
   change: T;
 }
 
-interface PreviewCachedNoteSprite {
-  canvas: HTMLCanvasElement;
-  width: number;
-  height: number;
-}
-
-interface PreviewCachedHitFxFrame {
-  canvas: HTMLCanvasElement;
-  width: number;
-  height: number;
-}
-
-type PreviewCanvasLoadPhase = 'idle' | 'visible' | 'full';
-
-const PREVIEW_INITIAL_CANVAS_SECONDS_BEHIND = 12;
-const PREVIEW_INITIAL_CANVAS_SECONDS_AHEAD = 30;
-// Progressive (lazy) full-canvas expansion: after the initial visible-window load, the loaded
-// beat window grows by this many notes per side on each idle tick instead of loading every note
-// in one synchronous pass, which froze the app for seconds on charts with 50k+ notes.
-const PREVIEW_EXPANSION_NOTES_PER_CHUNK = 4000;
-const PREVIEW_EXPANSION_MIN_SECONDS_PER_CHUNK = 20;
-const PREVIEW_NOTE_TEXTURE_HEIGHT_SCALE = 0.3;
-const PREVIEW_NOTE_TEXTURE_EDGE_CAP_WIDTH = 24;
-const PREVIEW_NOTE_TEXTURE_EDGE_CAP_SCALE = 0.55;
-const PREVIEW_NOTE_TEXTURE_SECTION_OVERLAP = 1;
-const PREVIEW_NOTE_TEXTURE_WIDTH_BUCKET_SIZE = 1;
-const PREVIEW_NOTE_TEXTURE_CACHE_MAX_ENTRIES = 512;
-const PREVIEW_NOTE_ARROW_Y_OFFSET = -16;
 const HOLD_CONNECTOR_VERTICAL_OUTLINE_WIDTH = 5;
 const HOLD_CONNECTOR_VERTICAL_OUTLINE_ALPHA = 0.8;
 const NATIVE_HOLD_CONNECTOR_ALPHA = 0.36;
@@ -326,11 +173,6 @@ const HOLD_START_TYPE_SET = new Set(HOLD_START_TYPES);
 const HOLD_CENTER_TYPE_SET = new Set(HOLD_CENTER_TYPES);
 const HOLD_END_TYPE_SET = new Set(HOLD_END_TYPES);
 const EDITOR_HOLD_CENTER_NOTE_HEIGHT_SCALE = 0.72;
-const PREVIEW_NOTE_TEXTURE_OMITTED_TYPES = new Set(HOLD_CENTER_TYPES);
-PREVIEW_NOTE_TEXTURE_OMITTED_TYPES.delete(17);
-const PREVIEW_CONSTANT_SPEED_CHANGES: SpeedChange[] = [{ timepos: 0, speedChange: 1 }];
-const PREVIEW_DAMAGE_NOTE_TYPES = new Set([10, 17, 18]);
-const PREVIEW_PINK_HOLD_CONNECTOR_TYPES = new Set([23, 24]);
 const CAMERA_ROTATION_TOOL_DAMAGE_HOLD_TYPE = 17;
 const CAMERA_ROTATION_TOOL_NOTE_WIDTH = 1;
 const CAMERA_ROTATION_TOOL_TARGET_EPSILON = 0.0005;
@@ -534,17 +376,9 @@ export default function Editor({
   const [gridZoom, setGridZoom] = useState(initialEditorSettings.gridZoom);
   const [isXPositionGridEnabled, setIsXPositionGridEnabled] = useState(initialEditorSettings.isXPositionGridEnabled);
   const [isOutOfBoundsPlacementEnabled, setIsOutOfBoundsPlacementEnabled] = useState(initialEditorSettings.isOutOfBoundsPlacementEnabled);
-  const [isPreviewPrecomputeEnabled, setIsPreviewPrecomputeEnabled] = useState(initialEditorSettings.isPreviewPrecomputeEnabled);
   const [pixelsPerBeat, setPixelsPerBeat] = useState(initialEditorSettings.pixelsPerBeat);
-  const [isPreviewSpritesEnabled, setIsPreviewSpritesEnabled] = useState(initialEditorSettings.isPreviewSpritesEnabled);
-  const [isPreviewHitFxEnabled, setIsPreviewHitFxEnabled] = useState(initialEditorSettings.isPreviewHitFxEnabled);
-  const [isPreviewChartSpeedChangesEnabled, setIsPreviewChartSpeedChangesEnabled] = useState(initialEditorSettings.isPreviewChartSpeedChangesEnabled);
-  const [isPreviewCameraTiltEnabled, setIsPreviewCameraTiltEnabled] = useState(initialEditorSettings.isPreviewCameraTiltEnabled);
-  const [isPreviewCameraMovementEnabled, setIsPreviewCameraMovementEnabled] = useState(initialEditorSettings.isPreviewCameraMovementEnabled);
-  const [isPreviewNoteSpeedChangesEnabled, setIsPreviewNoteSpeedChangesEnabled] = useState(initialEditorSettings.isPreviewNoteSpeedChangesEnabled);
-  const [isPreviewNoteAppearModeEnabled, setIsPreviewNoteAppearModeEnabled] = useState(initialEditorSettings.isPreviewNoteAppearModeEnabled);
-  const [previewDisplayMode, setPreviewDisplayMode] = useState<PreviewDisplayMode>(initialEditorSettings.previewDisplayMode);
-  const [preview3DTiltDegrees, setPreview3DTiltDegrees] = useState(initialEditorSettings.preview3DTiltDegrees);
+  const [viewer3DSettings, setViewer3DSettings] = useState<Viewer3DSettings>(initialEditorSettings.viewer3D);
+  const [audioCalibrationMs, setAudioCalibrationMs] = useState(initialEditorSettings.audioCalibrationMs);
   const [activeLeftPanel, setActiveLeftPanel] = useState<ActiveLeftPanel>('main');
   const [isNscToolOpen, setIsNscToolOpen] = useState(false);
   const [isNoteMultiEditOpen, setIsNoteMultiEditOpen] = useState(false);
@@ -552,12 +386,6 @@ export default function Editor({
   const [cameraRotationToolGeneratedNoteIds, setCameraRotationToolGeneratedNoteIds] = useState<number[]>([]);
   const [isOrganizingNotes, setIsOrganizingNotes] = useState(false);
   const [isPreviewMode, setIsPreviewMode] = useState(false);
-  const [previewCanvasLoadPhase, setPreviewCanvasLoadPhase] = useState<PreviewCanvasLoadPhase>('idle');
-  const [previewVisibleWindowTime, setPreviewVisibleWindowTime] = useState(0);
-  // Progressive full-canvas expansion state (lazy loading): while in the 'expanding' phase the
-  // loaded beat window grows by a bounded chunk of notes per idle tick, so entering Preview Mode
-  // on charts with huge note counts never blocks the main thread long enough to freeze.
-  const [previewExpandedBeatWindow, setPreviewExpandedBeatWindow] = useState<{ min: number; max: number } | null>(null);
   const [isLeftPanelCompact, setIsLeftPanelCompact] = useState(false);
   const [isRightPanelCompact, setIsRightPanelCompact] = useState(false);
   const [isLeftPanelContentVisible, setIsLeftPanelContentVisible] = useState(true);
@@ -685,17 +513,9 @@ export default function Editor({
       gridZoom,
       isXPositionGridEnabled,
       isOutOfBoundsPlacementEnabled,
-      isPreviewPrecomputeEnabled,
       pixelsPerBeat,
-      isPreviewSpritesEnabled,
-      isPreviewHitFxEnabled,
-      isPreviewChartSpeedChangesEnabled,
-      isPreviewCameraTiltEnabled,
-      isPreviewCameraMovementEnabled,
-      isPreviewNoteSpeedChangesEnabled,
-      isPreviewNoteAppearModeEnabled,
-      previewDisplayMode,
-      preview3DTiltDegrees,
+      viewer3D: viewer3DSettings,
+      audioCalibrationMs,
     });
   }, [
     language,
@@ -715,17 +535,9 @@ export default function Editor({
     gridZoom,
     isXPositionGridEnabled,
     isOutOfBoundsPlacementEnabled,
-    isPreviewPrecomputeEnabled,
     pixelsPerBeat,
-    isPreviewSpritesEnabled,
-    isPreviewHitFxEnabled,
-    isPreviewChartSpeedChangesEnabled,
-    isPreviewCameraTiltEnabled,
-    isPreviewCameraMovementEnabled,
-    isPreviewNoteSpeedChangesEnabled,
-    isPreviewNoteAppearModeEnabled,
-    previewDisplayMode,
-    preview3DTiltDegrees,
+    viewer3DSettings,
+    audioCalibrationMs,
   ]);
 
   useEffect(() => {
@@ -745,23 +557,40 @@ export default function Editor({
   const [liveStatsTime, setLiveStatsTime] = useState(0);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [duration, setDuration] = useState(() => getValidAudioDuration(initialProjectData?.audioDuration ?? 0));
-  const [audioTimingCorrection, setAudioTimingCorrection] = useState<AudioTimingCorrection>(DEFAULT_AUDIO_TIMING_CORRECTION);
   const [playbackAudioUrl, setPlaybackAudioUrl] = useState(initialProjectData?.audioUrl ?? '');
   const [fps, setFps] = useState(0);
   const [renderedObjects, setRenderedObjects] = useState(0);
+  const [isDevModeEnabled, setIsDevModeEnabled] = useState(getDevMode);
+  const isDevModeEnabledRef = useRef(isDevModeEnabled);
+  isDevModeEnabledRef.current = isDevModeEnabled;
+  const devStatsRefs = {
+    chartTime: useRef<HTMLSpanElement>(null),
+    measure: useRef<HTMLSpanElement>(null),
+    mediaTime: useRef<HTMLSpanElement>(null),
+    syncDrift: useRef<HTMLSpanElement>(null),
+    playbackSpeed: useRef<HTMLSpanElement>(null),
+    audioOffset: useRef<HTMLSpanElement>(null),
+  };
   const [isFpsCounterHovered, setIsFpsCounterHovered] = useState(false);
   const [isPausedTimelineRendering, setIsPausedTimelineRendering] = useState(false);
-  const [previewNoteSpriteLoadVersion, setPreviewNoteSpriteLoadVersion] = useState(0);
   const effectiveGridZoom = isPreviewMode ? 0 : gridZoom;
-  const offsetInSeconds = getOffsetInSeconds(offset);
+  // Read through a ref by the many callbacks that derive the offset themselves, so changing the
+  // calibration mid-session takes effect on the next clock read rather than waiting for every
+  // playback callback to be rebuilt.
+  const audioCalibrationMsRef = useRef(audioCalibrationMs);
+  const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMs);
   const audioTimelineDuration = duration > 0 ? Math.max(duration, duration + offsetInSeconds) : 0;
   
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const audioTimingCorrectionRef = useRef<AudioTimingCorrection>(DEFAULT_AUDIO_TIMING_CORRECTION);
-  const musicAudioContextRef = useRef<AudioContext | null>(null);
-  const musicSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
-  const musicGainRef = useRef<GainNode | null>(null);
-  const hitSoundContextRef = useRef<AudioContext | null>(null);
+  // One WebAudio song clock for the whole editor (music, hitsounds, 3D preview). See songClock.ts.
+  const songClockRef = useRef<SongClock | null>(null);
+  if (songClockRef.current === null) {
+    try {
+      songClockRef.current = new SongClock();
+    } catch (error) {
+      console.warn('WebAudio is unavailable; music playback is disabled.', error);
+    }
+  }
+  const [songBuffer, setSongBuffer] = useState<AudioBuffer | null>(null);
   const hitSoundBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
   const hitSoundLoadPromisesRef = useRef<Map<string, Promise<AudioBuffer | null>>>(new Map());
   const activeHitSounds = useRef<Set<AudioBufferSourceNode>>(new Set());
@@ -787,20 +616,12 @@ export default function Editor({
   const progressBarRef = useRef<HTMLInputElement>(null);
   const isDraggingProgress = useRef(false);
   const isProgressBarInteractive = useRef(false);
-  const audioSeekRequestIdRef = useRef(0);
   // Latest media-element seek target from timeline scrubbing, applied once the gesture settles.
-  const pendingAudioSeekMediaTimeRef = useRef<number | null>(null);
-  const pendingAudioSeekTimeoutRef = useRef<number>();
-  const playbackSyncVerifyTimeoutRef = useRef<number>();
-  const playbackSyncVerifyRequestIdRef = useRef(0);
+  // Whether the element's position is one we have actually confirmed, as opposed to one it merely
+  // reports. Cleared by every plain seek, set only by a landing we verified after a decoder reset.
+  // seekAudioToChartTime is the only thing that sets it true; see the comment there.
   // Where the song and the chart both stood when playback last settled. Every sync check measures
   // travel from here rather than trusting one instantaneous reading of the media element.
-  const playbackSyncAnchorRef = useRef<{
-    chartTime: number;
-    mediaTime: number;
-    playbackSpeed: number;
-  } | null>(null);
-  const playbackSyncDriftSamplesRef = useRef<number[]>([]);
   const shouldResumeAfterProgressSeekRef = useRef(false);
   const pendingDragUpdateRef = useRef<PendingDragUpdate | null>(null);
   const dragStartNoteRef = useRef<Note | null>(null);
@@ -808,7 +629,6 @@ export default function Editor({
   const pasteTargetRef = useRef<HoverPreview | null>(null);
   const dragUpdateFrameRef = useRef<number>();
   const hoverPreviewRef = useRef<HoverPreview | null>(null);
-  const playRequestIdRef = useRef(0);
 
   const scheduleEditorUpdate = useCallback((callback: FrameRequestCallback) => {
     if (isVSyncEnabled) {
@@ -845,143 +665,8 @@ export default function Editor({
       fpsWindowStartRef.current = now;
     }
   }, []);
-  const playTimeoutRef = useRef<number>();
   const isLoopingPlaybackRef = useRef(false);
-  const hiddenPreviewNoteIdsRef = useRef<Set<number>>(new Set());
-  const previewHiddenThroughTimeRef = useRef(Number.NEGATIVE_INFINITY);
-  const previewHitFxEventsRef = useRef<PreviewHitFxEvent[]>([]);
-  const previewComboTimesRef = useRef<number[]>([]);
-  const previewModePrecomputeCacheRef = useRef<PreviewModePrecomputeCache | null>(null);
-  const previewCanvasCacheKeyRef = useRef<PreviewCanvasCacheKey | null>(null);
-  // Mirrors previewExpandedBeatWindow so the expansion scheduler reads its latest value without
-  // re-running on every intermediate window commit (the effect only depends on the initial window).
-  const previewExpandedBeatWindowRef = useRef<{ min: number; max: number } | null>(null);
-  const previewChartStatisticsIndexRef = useRef<ChartStatisticsIndex | null>(null);
-  const previewPlaybackSpeedDistanceIndexRef = useRef<SpeedDistancePoint[]>([]);
-  const previewCameraTiltSegmentsRef = useRef<PreviewCameraTiltSegment[]>([]);
-  const previewCameraTiltIntervalsRef = useRef<PreviewCameraTiltInterval[]>([]);
-  const previewJudgementCursorTimeRef = useRef(0);
-  const previewCameraRotationRadiansRef = useRef(0);
-  const previewTiltTimestampRef = useRef(0);
-  const preview3DCameraScaleRef = useRef(1);
-  const preview3DCameraYOffsetRef = useRef(0);
-  const preview3DCameraTimestampRef = useRef(0);
-  const previewNoteTexturesRef = useRef<Map<number, HTMLImageElement>>(new Map());
-  const previewNoteArrowsRef = useRef<Map<number, HTMLImageElement>>(new Map());
-  const previewSpriteBitmapsRef = useRef<WeakMap<HTMLImageElement, ImageBitmap>>(new WeakMap());
-  const decodedPreviewSpritesRef = useRef<WeakSet<HTMLImageElement>>(new WeakSet());
-  const previewNoteSpriteCanvasCacheRef = useRef<Map<string, PreviewCachedNoteSprite>>(new Map());
-  const previewHitFxCanvasCacheRef = useRef<Map<string, PreviewCachedHitFxFrame>>(new Map());
   const shouldShowChartStatistics = isRightPanelContentVisible && selectedNoteIds.length === 0;
-
-  useEffect(() => {
-    const disposers: Array<() => void> = [];
-    const loadedBitmaps: ImageBitmap[] = [];
-    let isDisposed = false;
-
-    const loadSprite = (
-      targetMap: Map<number, HTMLImageElement>,
-      type: number,
-      url: string,
-    ) => {
-      const image = new Image();
-      let isSettled = false;
-      image.decoding = 'async';
-      targetMap.set(type, image);
-
-      const handleSettled = () => {
-        if (isDisposed) {
-          return;
-        }
-
-        if (isSettled) {
-          return;
-        }
-
-        isSettled = true;
-        previewNoteSpriteCanvasCacheRef.current.clear();
-        setPreviewNoteSpriteLoadVersion(version => version + 1);
-      };
-      const handleDecoded = async () => {
-        decodedPreviewSpritesRef.current.add(image);
-        if (typeof createImageBitmap === 'function') {
-          try {
-            const bitmap = await createImageBitmap(image);
-            if (isDisposed) {
-              bitmap.close();
-              return;
-            }
-            loadedBitmaps.push(bitmap);
-            previewSpriteBitmapsRef.current.set(image, bitmap);
-          } catch {
-            // Fall back to drawing the decoded HTMLImageElement.
-          }
-        }
-        handleSettled();
-      };
-      const handleLoad = () => {
-        if (typeof image.decode !== 'function') {
-          void handleDecoded();
-          return;
-        }
-
-        image.decode().then(() => {
-          void handleDecoded();
-        }).catch(() => {
-          if (image.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
-            decodedPreviewSpritesRef.current.add(image);
-          }
-          handleSettled();
-        });
-      };
-
-      image.addEventListener('load', handleLoad);
-      image.addEventListener('error', handleSettled);
-      disposers.push(() => {
-        image.removeEventListener('load', handleLoad);
-        image.removeEventListener('error', handleSettled);
-      });
-      image.src = url;
-    };
-
-    previewNoteTexturesRef.current.clear();
-    previewNoteArrowsRef.current.clear();
-    previewSpriteBitmapsRef.current = new WeakMap();
-    decodedPreviewSpritesRef.current = new WeakSet();
-    previewNoteSpriteCanvasCacheRef.current.clear();
-
-    Object.entries(PREVIEW_NOTE_TEXTURE_URLS).forEach(([type, url]) => {
-      loadSprite(previewNoteTexturesRef.current, Number(type), url);
-    });
-    Object.entries(PREVIEW_NOTE_ARROW_URLS).forEach(([type, url]) => {
-      loadSprite(previewNoteArrowsRef.current, Number(type), url);
-    });
-
-    return () => {
-      isDisposed = true;
-      disposers.forEach(dispose => dispose());
-      previewNoteTexturesRef.current.clear();
-      previewNoteArrowsRef.current.clear();
-      loadedBitmaps.forEach(bitmap => bitmap.close());
-      previewSpriteBitmapsRef.current = new WeakMap();
-      decodedPreviewSpritesRef.current = new WeakSet();
-      previewNoteSpriteCanvasCacheRef.current.clear();
-      previewHitFxCanvasCacheRef.current.clear();
-    };
-  }, []);
-
-  const resetPreviewJudgementState = useCallback((time = stateRef.current.currentTime, hidePastNotes = false) => {
-    hiddenPreviewNoteIdsRef.current.clear();
-    previewHitFxEventsRef.current = [];
-    previewHiddenThroughTimeRef.current = hidePastNotes ? time : Number.NEGATIVE_INFINITY;
-    previewJudgementCursorTimeRef.current = time;
-  }, []);
-
-  useEffect(() => {
-    if (!isPreviewHitFxEnabled) {
-      previewHitFxEventsRef.current = [];
-    }
-  }, [isPreviewHitFxEnabled]);
 
   const updateProgressBarValue = (time: number, force = false) => {
     if (progressBarRef.current && (force || !isDraggingProgress.current)) {
@@ -1048,125 +733,63 @@ export default function Editor({
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isExitWarningEnabled]);
 
-  const getAudioContextCtor = () => {
-    return window.AudioContext ||
-      (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext ||
-      null;
-  };
-
-  const setupMusicGain = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio) return null;
-
-    const cachedGraph = musicAudioGraphs.get(audio);
-    if (cachedGraph && cachedGraph.context.state !== 'closed') {
-      musicAudioContextRef.current = cachedGraph.context;
-      musicSourceRef.current = cachedGraph.source;
-      musicGainRef.current = cachedGraph.gain;
-      audio.volume = 1;
-      return cachedGraph.context;
+  useEffect(() => {
+    // Recreated after a StrictMode unmount/remount, which disposes the first instance.
+    if (!songClockRef.current) {
+      try {
+        songClockRef.current = new SongClock();
+      } catch {
+        // WebAudio unavailable
+      }
     }
-
-    const AudioContextCtor = getAudioContextCtor();
-    if (!AudioContextCtor) return null;
-
-    try {
-      const context = new AudioContextCtor({ latencyHint: 'interactive' });
-      const source = context.createMediaElementSource(audio);
-      const gain = context.createGain();
-
-      source.connect(gain);
-      gain.connect(context.destination);
-
-      const graph = { context, source, gain };
-      musicAudioGraphs.set(audio, graph);
-      musicAudioContextRef.current = context;
-      musicSourceRef.current = source;
-      musicGainRef.current = gain;
-      audio.volume = 1;
-
-      return context;
-    } catch (error) {
-      console.warn('Failed to initialize music gain control:', error);
-      return null;
-    }
+    return () => {
+      songClockRef.current?.dispose();
+      songClockRef.current = null;
+    };
   }, []);
-
-  useEffect(() => {
-    audioTimingCorrectionRef.current = audioTimingCorrection;
-  }, [audioTimingCorrection]);
-
-  useEffect(() => {
-    audioTimingCorrectionRef.current = DEFAULT_AUDIO_TIMING_CORRECTION;
-    setAudioTimingCorrection(DEFAULT_AUDIO_TIMING_CORRECTION);
-    setDuration(getValidAudioDuration(projectData?.audioDuration ?? 0));
-  }, [playbackAudioUrl, projectData?.audioDuration]);
 
   useEffect(() => {
     setPlaybackAudioUrl(projectData?.audioUrl ?? '');
   }, [projectData?.audioUrl]);
 
-  const handleAudioLoadedMetadata = useCallback((audio: HTMLAudioElement) => {
-    const mediaDuration = getValidAudioDuration(audio.duration);
-    const audioFile = projectData?.songFile ?? null;
-    const initialCorrection = getInitialAudioTimingCorrection(audioFile);
-    audioTimingCorrectionRef.current = initialCorrection;
-    setAudioTimingCorrection(initialCorrection);
-    setDuration(mediaDuration);
-    applyAudioPlaybackSpeed(audio, stateRef.current.playbackSpeed);
+  // Decode the song once into an AudioBuffer; the clock plays it sample-exactly from there.
+  useEffect(() => {
+    const clock = songClockRef.current;
+    setSongBuffer(null);
+    setDuration(getValidAudioDuration(projectData?.audioDuration ?? 0));
+    if (!clock || !playbackAudioUrl) {
+      clock?.unload();
+      return;
+    }
 
-    void readAudioTimingCorrection(audioFile, mediaDuration)
-      .then((correction) => {
-        if (audioRef.current !== audio) {
-          return;
-        }
+    let isCanceled = false;
+    void (async () => {
+      try {
+        const response = await fetch(playbackAudioUrl);
+        const buffer = await clock.load(await response.arrayBuffer());
+        if (isCanceled || !buffer) return;
+        setSongBuffer(buffer);
+        setDuration(getValidAudioDuration(buffer.duration));
+      } catch (error) {
+        console.warn('Failed to decode song audio:', error);
+      }
+    })();
 
-        audioTimingCorrectionRef.current = correction;
-        setAudioTimingCorrection(correction);
-        setDuration(getValidAudioDuration(getCorrectedAudioDuration(mediaDuration, correction)));
+    return () => {
+      isCanceled = true;
+    };
+  }, [playbackAudioUrl]);
 
-        const now = performance.now();
-        const playbackTime = stateRef.current.isPlaying
-          ? Math.max(
-              0,
-              stateRef.current.playbackStartTime
-                + ((now - stateRef.current.playbackStartPerformanceTime) / 1000)
-                  * stateRef.current.playbackSpeed,
-            )
-          : stateRef.current.currentTime;
-
-        audioSeekRequestIdRef.current += 1;
-        audio.currentTime = getMediaTimeFromPlaybackTime(
-          playbackTime,
-          offsetInSeconds,
-          correction,
-        );
-
-        if (stateRef.current.isPlaying) {
-          stateRef.current.currentTime = playbackTime;
-          stateRef.current.playbackStartTime = playbackTime;
-          stateRef.current.playbackStartPerformanceTime = now;
-          stateRef.current.playbackAudioClockReadyTime = now + AUDIO_CLOCK_HANDOFF_DELAY_MS;
-        }
-      })
-      .catch(() => {
-        if (audioRef.current !== audio) {
-          return;
-        }
-
-        audioTimingCorrectionRef.current = initialCorrection;
-        setAudioTimingCorrection(initialCorrection);
-        setDuration(mediaDuration);
-      });
-  }, [offsetInSeconds, projectData?.songFile]);
+  // Chart #OFFSET plus the device calibration decide where the song sits against the chart. The
+  // clock re-seats itself (mid-playback included) whenever either changes.
+  useEffect(() => {
+    audioCalibrationMsRef.current = audioCalibrationMs;
+    songClockRef.current?.setMapping(offsetInSeconds, 0);
+  }, [audioCalibrationMs, offsetInSeconds]);
 
   const stateRef = useRef<EditorRuntimeState>({
     isPlaying: false,
     currentTime: 0,
-    playbackStartTime: 0,
-    playbackStartPerformanceTime: 0,
-    playbackAudioClockReadyTime: 0,
-    isPlaybackClockPending: false,
     playbackSpeed: 1,
     bpm: 120,
     bpmChanges: [{ timepos: 0, bpm: 120, timeSignature: '4/4' }],
@@ -1174,6 +797,54 @@ export default function Editor({
     offset: 0,
     notes: [],
   });
+
+  useEffect(() => {
+    setIsDevModeEnabled(getDevMode());
+    return subscribeToDevMode(setIsDevModeEnabled);
+  }, []);
+
+  // The Settings toggle and the `dr3Editor.dev()` console API are two doors onto the same piece
+  // of module state (see editorDevMode.ts); this is the Settings door. It goes through the module
+  // rather than the local setter above so the console API and localStorage stay in sync too.
+  const toggleDevMode = useCallback(() => {
+    setDevMode(!isDevModeEnabledRef.current);
+  }, []);
+
+  // Writes the developer readouts straight to their nodes. Called from the render path so the
+  // numbers track both playback and paused scrubbing, and costs nothing when dev mode is off.
+  const updateDevStats = (chartTime: number) => {
+    if (!isDevModeEnabledRef.current) {
+      return;
+    }
+
+    const clock = songClockRef.current;
+    const offsetSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
+    const setText = (ref: React.RefObject<HTMLSpanElement | null>, value: string) => {
+      if (ref.current) {
+        ref.current.textContent = value;
+      }
+    };
+
+    setText(devStatsRefs.chartTime, `${chartTime.toFixed(3)}s`);
+    setText(devStatsRefs.measure, formatTimelineMeasureProgress(chartTime));
+    const mediaTime = clock ? clock.getTime() - offsetSeconds : null;
+    setText(devStatsRefs.mediaTime, mediaTime === null ? '-' : `${mediaTime.toFixed(3)}s`);
+
+    // Chart time minus where the song actually is, with the offset already accounted for. This
+    // is the number that should sit at zero; anything else is the chart and the song disagreeing,
+    // and its sign says which one is ahead.
+    if (mediaTime === null || !clock?.isPlaying) {
+      setText(devStatsRefs.syncDrift, '-');
+    } else {
+      const driftMs = (chartTime - (mediaTime + offsetSeconds)) * 1000;
+      setText(devStatsRefs.syncDrift, `${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms`);
+    }
+    setText(devStatsRefs.playbackSpeed, `${stateRef.current.playbackSpeed}x`);
+    setText(
+      devStatsRefs.audioOffset,
+      `${Math.round(offsetSeconds * 1000)}ms${audioCalibrationMsRef.current ? ` (cal ${audioCalibrationMsRef.current > 0 ? '+' : ''}${Math.round(audioCalibrationMsRef.current)})` : ''}`,
+    );
+  };
 
   useEffect(() => {
     const warmWorker = () => warmExportWorker();
@@ -1187,21 +858,16 @@ export default function Editor({
     return () => window.clearTimeout(timeoutId);
   }, []);
 
+  // Music runs through the song clock's gain node; its output latency is compensated in
+  // SongClock.getTime(), so volumes above 100% no longer cost sync.
   useEffect(() => {
-    const musicContext = setupMusicGain();
-    if (musicGainRef.current) {
-      musicGainRef.current.gain.value = musicVolume;
-    } else if (!musicContext && audioRef.current) {
-      audioRef.current.volume = musicVolume;
-    }
-  }, [musicVolume, playbackAudioUrl, setupMusicGain]);
+    songClockRef.current?.setVolume(Math.max(0, musicVolume));
+  }, [musicVolume]);
 
   useEffect(() => {
     stateRef.current.isPlaying = isPlaying;
     if (!isPlaying) {
       stateRef.current.currentTime = currentTime;
-      // A play attempt that was abandoned mid-handshake must never leave the clock frozen.
-      stateRef.current.isPlaybackClockPending = false;
     }
     stateRef.current.bpm = projectData?.bpm || 120;
     stateRef.current.bpmChanges = bpmChanges;
@@ -1307,7 +973,6 @@ export default function Editor({
   const timedBpmChangesRef = useRef(timedBpmChanges);
   timedBpmChangesRef.current = timedBpmChanges;
   const isOfficialChartFormat = (projectData?.chartFormat ?? 'Official') === 'Official';
-  const usesOfficialPreviewRules = isOfficialChartFormat;
   const hasValidProjectSongId = Boolean(projectData && isValidSongId(projectData.songId));
   const hasExportIncompatibleTimeSignature = useMemo(
     () => !isOfficialChartFormat && bpmChanges.some(change => change.timeSignature.trim() !== '4/4'),
@@ -1465,8 +1130,7 @@ export default function Editor({
     }));
 
     if (stateRef.current.isPlaying) {
-      playRequestIdRef.current += 1;
-      audioRef.current?.pause();
+      songClockRef.current?.pause();
       stateRef.current.isPlaying = false;
       setIsPlaying(false);
     }
@@ -1483,21 +1147,7 @@ export default function Editor({
     dragStartNoteRef.current = null;
     const startTime = 0;
     setCurrentTime(startTime);
-    stateRef.current.currentTime = startTime;
-    stateRef.current.playbackStartTime = startTime;
-    stateRef.current.playbackStartPerformanceTime = performance.now();
-    stateRef.current.playbackAudioClockReadyTime = 0;
-    lastPlayedTimeRef.current = startTime;
-    hitSoundCursorRef.current = 0;
-    scheduledHitSoundKeysRef.current.clear();
-
-    if (audioRef.current) {
-      audioRef.current.currentTime = getMediaTimeFromPlaybackTime(
-        startTime,
-        getOffsetInSeconds(offset),
-        audioTimingCorrectionRef.current,
-      );
-    }
+    seekPlaybackTo(startTime);
 
     if (timeDisplayRef.current) {
       timeDisplayRef.current.textContent = formatTimelineMeasureProgress(startTime);
@@ -1531,15 +1181,32 @@ export default function Editor({
     setChartIssues(findChartIssues(notes, getTimeposFromTime));
   }, [getTimeposFromTime, notes]);
 
+  // Read through a ref so the import hand-off effect below can run exactly once, on mount.
+  const recheckChartIssuesRef = useRef(recheckChartIssues);
+  recheckChartIssuesRef.current = recheckChartIssues;
+  const onImportLoadStatusChangeRef = useRef(onImportLoadStatusChange);
+  onImportLoadStatusChangeRef.current = onImportLoadStatusChange;
+
+  // Dismissing the import overlay hangs off a two-frame rAF chain guarded by a run-once ref, and
+  // the two do not survive a teardown between them: cleanup cancels the pending frames, the
+  // re-run sees the ref already set and takes the early return, and the chain never resumes --
+  // the overlay then sits on "Loading Canvas" forever. Two things caused that teardown. The
+  // effect used to depend on `recheckChartIssues`, whose identity changes whenever `notes` does;
+  // that is now read from a ref with empty deps. The remaining one is StrictMode, which in
+  // development mounts, unmounts and remounts every effect, so the cancel-then-early-return is
+  // guaranteed rather than merely likely. Hence: the guard is released again if the chain was
+  // torn down before it finished, so the next run re-arms it.
   useEffect(() => {
     if (hasScannedInitialChartIssuesRef.current) {
       return;
     }
 
     hasScannedInitialChartIssuesRef.current = true;
+    let hasDismissedImportOverlay = false;
+    const onImportLoadStatusChange = onImportLoadStatusChangeRef.current;
 
     if (mode !== 'import' || !onImportLoadStatusChange) {
-      recheckChartIssues();
+      recheckChartIssuesRef.current();
       return;
     }
 
@@ -1552,9 +1219,10 @@ export default function Editor({
       onImportLoadStatusChange(text.importStatus.scanningIssues);
 
       secondFrameId = window.requestAnimationFrame(() => {
-        recheckChartIssues();
+        recheckChartIssuesRef.current();
         onImportLoadStatusChange(text.importStatus.ready);
         readyTimeoutId = window.setTimeout(() => {
+          hasDismissedImportOverlay = true;
           onImportLoadStatusChange(null);
         }, 350);
       });
@@ -1570,8 +1238,12 @@ export default function Editor({
       if (readyTimeoutId !== undefined) {
         window.clearTimeout(readyTimeoutId);
       }
+      if (!hasDismissedImportOverlay) {
+        hasScannedInitialChartIssuesRef.current = false;
+      }
     };
-  }, [mode, onImportLoadStatusChange, recheckChartIssues]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const clearActiveNoteInteraction = useCallback(() => {
     setDraggingNoteId(null);
@@ -1581,37 +1253,10 @@ export default function Editor({
     dragStartNoteRef.current = null;
   }, []);
 
-  const speedDistanceIndex = useMemo(
-    () => buildSpeedDistanceIndex(speedChanges),
-    [speedChanges],
-  );
-  const previewSpeedChanges = isPreviewChartSpeedChangesEnabled
-    ? speedChanges
-    : PREVIEW_CONSTANT_SPEED_CHANGES;
-  const previewPlaybackSpeedDistanceIndex = useMemo(
-    () => buildSpeedDistanceIndex(previewSpeedChanges.map(change => ({
-      ...change,
-      timepos: getTimeFromTimepos(change.timepos),
-    }))),
-    [getTimeFromTimepos, previewSpeedChanges],
-  );
-  const isPreviewCanvasLoadingVisibleOnly = isPreviewMode && previewCanvasLoadPhase === 'visible';
-  const previewCanvasCacheKey = previewCanvasCacheKeyRef.current;
-  const canReuseFullPreviewCanvas = Boolean(
-    previewCanvasCacheKey
-    && previewCanvasCacheKey.notes === notes
-    && previewCanvasCacheKey.bpmChanges === bpmChanges
-    && previewCanvasCacheKey.speedChanges === speedChanges
-    && previewCanvasCacheKey.previewSpeedChanges === previewSpeedChanges
-    && previewCanvasCacheKey.isPreviewNoteSpeedChangesEnabled === isPreviewNoteSpeedChangesEnabled
-    && previewCanvasCacheKey.isPreviewNoteAppearModeEnabled === isPreviewNoteAppearModeEnabled
-    && previewCanvasCacheKey.usesOfficialPreviewRules === usesOfficialPreviewRules
-  );
-  const shouldBuildPreviewCanvasData = isPreviewMode || canReuseFullPreviewCanvas;
-  // Skipped when neither the stats panel nor preview mode needs it: at 100k+ notes this
-  // index build is an O(n log n) sort and shouldn't run on every edit unconditionally.
+  // Skipped when the stats panel doesn't need it: at 100k+ notes this index build is an
+  // O(n log n) sort and shouldn't run on every edit unconditionally.
   const editorChartStatisticsIndex = useMemo(() => {
-    if (!shouldShowChartStatistics && !shouldBuildPreviewCanvasData) {
+    if (!shouldShowChartStatistics) {
       return EMPTY_CHART_STATISTICS_INDEX;
     }
 
@@ -1620,190 +1265,22 @@ export default function Editor({
       notes,
       speedChanges,
     });
-  }, [getTimeFromTimepos, notes, shouldBuildPreviewCanvasData, shouldShowChartStatistics, speedChanges]);
-  const previewChartStatisticsFallbackIndex = useMemo<ChartStatisticsIndex>(() => {
-    if (previewSpeedChanges === speedChanges) {
-      return editorChartStatisticsIndex;
-    }
-
-    const sortedSpeedChanges = [...previewSpeedChanges].sort((a, b) => a.timepos - b.timepos);
-    return {
-      ...editorChartStatisticsIndex,
-      sortedSpeedChanges,
-      speedDistanceIndex: buildSpeedDistanceIndex(sortedSpeedChanges.map(change => ({
-        ...change,
-        timepos: getTimeFromTimepos(change.timepos),
-      }))),
-    };
-  }, [editorChartStatisticsIndex, getTimeFromTimepos, previewSpeedChanges, speedChanges]);
-  useEffect(() => {
-    previewComboTimesRef.current = [];
-    previewChartStatisticsIndexRef.current = null;
-    previewPlaybackSpeedDistanceIndexRef.current = [];
-  }, [previewSpeedChanges]);
-  const previewInitialBeatWindow = useMemo(() => ({
-    min: getBeatAtTime(
-      Math.max(0, previewVisibleWindowTime - PREVIEW_INITIAL_CANVAS_SECONDS_BEHIND),
-      timedBpmChanges,
-    ),
-    max: getBeatAtTime(
-      previewVisibleWindowTime + PREVIEW_INITIAL_CANVAS_SECONDS_AHEAD,
-      timedBpmChanges,
-    ),
-  }), [previewVisibleWindowTime, timedBpmChanges]);
-  // Declared before the progressive-expansion effect below, which slices preview data out of it
-  // while the full canvas is lazily loading (and depends on its identity in the dependency list).
+  }, [getTimeFromTimepos, notes, shouldShowChartStatistics, speedChanges]);
   const noteRenderIndex = useMemo(
     () => buildNoteRenderIndex(notes, timedBpmChanges),
     [notes, timedBpmChanges],
   );
 
-  useEffect(() => {
-    if (!isPreviewCanvasLoadingVisibleOnly) {
-      return;
-    }
-
-    let idleCallbackId: number | undefined;
-    let timeoutId: number | undefined;
-    let isCancelled = false;
-
-    const expandLoadedBeatWindow = () => {
-      if (isCancelled) {
-        return;
-      }
-
-      const noteBeatEntries = noteRenderIndex.noteBeatEntries;
-      const currentWindow = previewExpandedBeatWindowRef.current
-        ?? {
-          min: previewInitialBeatWindow.min,
-          max: previewInitialBeatWindow.max,
-        };
-
-      // Grow the window by a bounded chunk of notes in each direction, so each commit stays
-      // short enough to never block a frame. Falls back to a minimum time span so sparse
-      // stretches of the chart still make forward progress.
-      const nextMinIndex = Math.max(
-        0,
-        getNoteBeatEntryCountBeforeBeat(noteBeatEntries, currentWindow.min) - PREVIEW_EXPANSION_NOTES_PER_CHUNK,
-      );
-      const nextMaxIndex = Math.min(
-        noteBeatEntries.length - 1,
-        findFirstNoteBeatEntryIndexAfter(noteBeatEntries, currentWindow.max) + PREVIEW_EXPANSION_NOTES_PER_CHUNK - 1,
-      );
-      const nextMin = noteBeatEntries.length > 0
-        ? Math.min(currentWindow.min, noteBeatEntries[nextMinIndex].beat - SNAP_EPSILON)
-        : currentWindow.min - PREVIEW_EXPANSION_MIN_SECONDS_PER_CHUNK / 4;
-      const nextMax = noteBeatEntries.length > 0
-        ? Math.max(currentWindow.max, noteBeatEntries[nextMaxIndex].beat + SNAP_EPSILON)
-        : currentWindow.max + PREVIEW_EXPANSION_MIN_SECONDS_PER_CHUNK / 4;
-      const expandedWindow = {
-        min: Math.min(nextMin, currentWindow.min - PREVIEW_EXPANSION_MIN_SECONDS_PER_CHUNK / 4),
-        max: Math.max(nextMax, currentWindow.max + PREVIEW_EXPANSION_MIN_SECONDS_PER_CHUNK / 4),
-      };
-
-      previewExpandedBeatWindowRef.current = expandedWindow;
-      setPreviewExpandedBeatWindow(expandedWindow);
-
-      const reachedStart = expandedWindow.min <= 0 || nextMinIndex === 0;
-      const reachedEnd = (
-        noteBeatEntries.length === 0
-        || nextMaxIndex >= noteBeatEntries.length - 1
-      );
-
-      // Keep expanding on subsequent idle ticks until the whole chart is loaded; only then
-      // promote to 'full', which enables the same precomputed indexes as before.
-      if (!reachedStart || !reachedEnd) {
-        if ('requestIdleCallback' in window) {
-          idleCallbackId = window.requestIdleCallback(expandLoadedBeatWindow, { timeout: 500 });
-          return;
-        }
-
-        timeoutId = (window as Window).setTimeout(expandLoadedBeatWindow, 0);
-        return;
-      }
-
-      previewCanvasCacheKeyRef.current = {
-        notes,
-        bpmChanges,
-        speedChanges,
-        previewSpeedChanges,
-        isPreviewNoteSpeedChangesEnabled,
-        isPreviewNoteAppearModeEnabled,
-        usesOfficialPreviewRules,
-      };
-      setPreviewVisibleWindowTime(stateRef.current.currentTime);
-      setPreviewCanvasLoadPhase('full');
-    };
-
-    const startExpansion = () => {
-      if ('requestIdleCallback' in window) {
-        idleCallbackId = window.requestIdleCallback(expandLoadedBeatWindow, { timeout: 1000 });
-        return;
-      }
-
-      timeoutId = (window as Window).setTimeout(expandLoadedBeatWindow, 0);
-    };
-
-    const animationFrameId = window.requestAnimationFrame(startExpansion);
-
-    return () => {
-      isCancelled = true;
-      window.cancelAnimationFrame(animationFrameId);
-      if (idleCallbackId !== undefined) {
-        window.cancelIdleCallback(idleCallbackId);
-      }
-      if (timeoutId !== undefined) {
-        window.clearTimeout(timeoutId);
-      }
-    };
-  }, [
-    bpmChanges,
-    isPreviewCanvasLoadingVisibleOnly,
-    isPreviewNoteAppearModeEnabled,
-    isPreviewNoteSpeedChangesEnabled,
-    noteRenderIndex.noteBeatEntries,
-    notes,
-    previewInitialBeatWindow,
-    previewSpeedChanges,
-    speedChanges,
-    usesOfficialPreviewRules,
-  ]);
 
   const togglePreviewMode = useCallback(() => {
     setIsPreviewMode(current => {
       const nextPreviewMode = !current;
-      const enteringPreviewDuringPlayback = nextPreviewMode && stateRef.current.isPlaying;
-      const previewStartTime = enteringPreviewDuringPlayback
-        ? Math.max(
-            0,
-            stateRef.current.playbackStartTime
-              + ((performance.now() - stateRef.current.playbackStartPerformanceTime) / 1000)
-                * stateRef.current.playbackSpeed,
-          )
-        : stateRef.current.currentTime;
 
       setIsExportMenuOpen(false);
       setIsPlaybackSpeedMenuOpen(false);
       setIsPreviewMenuOpen(false);
-      resetPreviewJudgementState(previewStartTime, enteringPreviewDuringPlayback);
 
       if (nextPreviewMode) {
-        setPreviewVisibleWindowTime(previewStartTime);
-        setPreviewCanvasLoadPhase(canReuseFullPreviewCanvas ? 'full' : 'visible');
-
-        if (!canReuseFullPreviewCanvas) {
-          previewExpandedBeatWindowRef.current = null;
-          setPreviewExpandedBeatWindow(null);
-          previewComboTimesRef.current = [];
-          previewChartStatisticsIndexRef.current = null;
-          previewPlaybackSpeedDistanceIndexRef.current = [];
-          previewCameraTiltIntervalsRef.current = [];
-        }
-        previewCameraRotationRadiansRef.current = 0;
-        previewTiltTimestampRef.current = 0;
-        preview3DCameraScaleRef.current = 1;
-        preview3DCameraYOffsetRef.current = 0;
-        preview3DCameraTimestampRef.current = 0;
         setIsSettingsOpen(false);
         setIsHelpOpen(false);
         setIsStatisticsRefreshRateMenuOpen(false);
@@ -1815,23 +1292,11 @@ export default function Editor({
         setIsShiftHeld(false);
         clearActiveNoteInteraction();
         pasteTargetRef.current = null;
-      } else {
-        if (!canReuseFullPreviewCanvas) {
-          previewExpandedBeatWindowRef.current = null;
-          setPreviewExpandedBeatWindow(null);
-          setPreviewVisibleWindowTime(0);
-          setPreviewCanvasLoadPhase('idle');
-        }
-        previewCameraRotationRadiansRef.current = 0;
-        previewTiltTimestampRef.current = 0;
-        preview3DCameraScaleRef.current = 1;
-        preview3DCameraYOffsetRef.current = 0;
-        preview3DCameraTimestampRef.current = 0;
       }
 
       return nextPreviewMode;
     });
-  }, [canReuseFullPreviewCanvas, clearActiveNoteInteraction, resetPreviewJudgementState]);
+  }, [clearActiveNoteInteraction]);
 
   const handleCopySelectedNotes = useCallback(() => {
     const selectedIdSet = new Set(selectedNoteIds);
@@ -2034,75 +1499,6 @@ export default function Editor({
     (timepos: number) => getCameraRotationToolNativeTiltState(timepos).tiltDegrees,
     [getCameraRotationToolNativeTiltState],
   );
-  const previewNoteBeatEntriesSource = useMemo(() => {
-    if (!shouldBuildPreviewCanvasData) {
-      return [];
-    }
-
-    // Progressive lazy loading: while the full canvas is still expanding, only notes inside the
-    // loaded beat window (initial visible window grown chunk-by-chunk) are materialized.
-    if (isPreviewCanvasLoadingVisibleOnly && previewExpandedBeatWindow !== null) {
-      return getNoteBeatEntriesInRange(
-        noteRenderIndex.noteBeatEntries,
-        previewExpandedBeatWindow.min,
-        previewExpandedBeatWindow.max,
-      );
-    }
-
-    if (!isPreviewCanvasLoadingVisibleOnly) {
-      return noteRenderIndex.noteBeatEntries;
-    }
-
-    return getNoteBeatEntriesInRange(
-      noteRenderIndex.noteBeatEntries,
-      previewInitialBeatWindow.min,
-      previewInitialBeatWindow.max,
-    );
-  }, [
-    isPreviewCanvasLoadingVisibleOnly,
-    shouldBuildPreviewCanvasData,
-    noteRenderIndex.noteBeatEntries,
-    previewExpandedBeatWindow,
-    previewInitialBeatWindow,
-  ]);
-  const previewHoldConnectorSegmentsSource = useMemo(() => {
-    if (!shouldBuildPreviewCanvasData) {
-      return [];
-    }
-
-    if (isPreviewCanvasLoadingVisibleOnly && previewExpandedBeatWindow !== null) {
-      return getHoldConnectorSegmentsInRange(
-        noteRenderIndex.holdConnectorSegmentsByMinBeat,
-        noteRenderIndex.holdConnectorSegmentsByMaxBeat,
-        previewExpandedBeatWindow.min,
-        previewExpandedBeatWindow.max,
-      );
-    }
-
-    if (!isPreviewCanvasLoadingVisibleOnly) {
-      return noteRenderIndex.holdConnectorSegments;
-    }
-
-    return getHoldConnectorSegmentsInRange(
-      noteRenderIndex.holdConnectorSegmentsByMinBeat,
-      noteRenderIndex.holdConnectorSegmentsByMaxBeat,
-      previewInitialBeatWindow.min,
-      previewInitialBeatWindow.max,
-    );
-  }, [
-    isPreviewCanvasLoadingVisibleOnly,
-    shouldBuildPreviewCanvasData,
-    noteRenderIndex.holdConnectorSegmentsByMaxBeat,
-    noteRenderIndex.holdConnectorSegmentsByMinBeat,
-    previewExpandedBeatWindow,
-    previewInitialBeatWindow,
-  ]);
-  const previewCanvasNotesSource = useMemo(
-    () => isPreviewCanvasLoadingVisibleOnly
-      ? previewNoteBeatEntriesSource.map(({ note }) => note)
-      : notes,
-    [isPreviewCanvasLoadingVisibleOnly, notes, previewNoteBeatEntriesSource],
-  );
   const selectedParentNoteIds = useMemo(() => {
     if (selectedNoteIds.length !== 1) {
       return new Set<number>();
@@ -2115,411 +1511,6 @@ export default function Editor({
 
     return new Set([selectedNote.parentId]);
   }, [noteRenderIndex.notesById, selectedNoteIds]);
-  const previewNoteRenderEntries = useMemo(
-    () => {
-      if (!shouldBuildPreviewCanvasData) {
-        return [];
-      }
-
-      return previewNoteBeatEntriesSource.map(({ note, beat }) => {
-        const timepos = getTimeposFromTime(note.time);
-        return {
-          note,
-          beat,
-          timepos,
-          playbackTime: note.time,
-          distance: getSpeedDistanceAtTimepos(note.time, previewPlaybackSpeedDistanceIndex),
-          noteSpeed: parsePreviewNoteSpeed(
-            getPreviewNoteSpeedSource(
-              note,
-              usesOfficialPreviewRules,
-              isPreviewNoteSpeedChangesEnabled,
-              isPreviewNoteAppearModeEnabled,
-            ),
-            timepos,
-            speedDistanceIndex,
-          ),
-        };
-      })
-        .sort(comparePreviewNoteRenderEntries);
-    },
-    [
-      getTimeposFromTime,
-      isPreviewNoteAppearModeEnabled,
-      isPreviewNoteSpeedChangesEnabled,
-      shouldBuildPreviewCanvasData,
-      previewNoteBeatEntriesSource,
-      previewPlaybackSpeedDistanceIndex,
-      speedDistanceIndex,
-      usesOfficialPreviewRules,
-    ],
-  );
-  const previewDistanceIndexedNoteRenderEntries = useMemo(
-    () => previewNoteRenderEntries.filter(entry => entry.noteSpeed.kind !== 'curve'),
-    [previewNoteRenderEntries],
-  );
-  const previewSpatialDistanceEntries = useMemo(
-    () => previewDistanceIndexedNoteRenderEntries.filter(entry => (
-      entry.note.appearMode !== 'L' && entry.note.appearMode !== 'R'
-    )),
-    [previewDistanceIndexedNoteRenderEntries],
-  );
-  const previewSideEntryDistanceEntries = useMemo(
-    () => previewDistanceIndexedNoteRenderEntries.filter(entry => (
-      entry.note.appearMode === 'L' || entry.note.appearMode === 'R'
-    )),
-    [previewDistanceIndexedNoteRenderEntries],
-  );
-  const previewDistanceEntriesByLaneStart = useMemo(
-    () => [...previewSpatialDistanceEntries].sort((a, b) => (
-      Math.min(a.note.lane, a.note.lane + a.note.width)
-      - Math.min(b.note.lane, b.note.lane + b.note.width)
-    ) || (a.note.id - b.note.id)),
-    [previewSpatialDistanceEntries],
-  );
-  const previewDistanceEntriesByLaneEnd = useMemo(
-    () => [...previewSpatialDistanceEntries].sort((a, b) => (
-      Math.max(a.note.lane, a.note.lane + a.note.width)
-      - Math.max(b.note.lane, b.note.lane + b.note.width)
-    ) || (a.note.id - b.note.id)),
-    [previewSpatialDistanceEntries],
-  );
-  const previewCurveNoteRenderEntries = useMemo(
-    () => previewNoteRenderEntries.filter(entry => entry.noteSpeed.kind === 'curve'),
-    [previewNoteRenderEntries],
-  );
-  const previewCurveNoteRenderEntryBuckets = useMemo(() => {
-    const bucketSize = 1;
-    const buckets = new Map<number, PreviewNoteRenderEntry[]>();
-
-    previewCurveNoteRenderEntries.forEach((entry) => {
-      if (entry.noteSpeed.kind !== 'curve') {
-        return;
-      }
-
-      const animationStartTimepos = entry.noteSpeed.keyframes[0]?.time;
-      if (animationStartTimepos === undefined) {
-        return;
-      }
-
-      const startBucket = Math.floor((animationStartTimepos - SNAP_EPSILON) / bucketSize);
-      const endBucket = Math.floor((entry.timepos - SNAP_EPSILON) / bucketSize);
-
-      for (let bucket = startBucket; bucket <= endBucket; bucket += 1) {
-        const bucketEntries = buckets.get(bucket);
-        if (bucketEntries) {
-          bucketEntries.push(entry);
-        } else {
-          buckets.set(bucket, [entry]);
-        }
-      }
-    });
-
-    return { bucketSize, buckets };
-  }, [previewCurveNoteRenderEntries]);
-  const previewNoteRenderEntryById = useMemo(
-    () => new Map(previewNoteRenderEntries.map(entry => [entry.note.id, entry])),
-    [previewNoteRenderEntries],
-  );
-  const previewHoldConnectorSegments = useMemo(
-    () => {
-      if (!shouldBuildPreviewCanvasData) {
-        return [];
-      }
-
-      return previewHoldConnectorSegmentsSource.map((segment) => {
-        const noteEntry = previewNoteRenderEntryById.get(segment.note.id);
-        const parentEntry = previewNoteRenderEntryById.get(segment.parentNote.id);
-        const noteTimepos = noteEntry?.timepos ?? getTimeposFromTime(segment.note.time);
-        const parentTimepos = parentEntry?.timepos ?? getTimeposFromTime(segment.parentNote.time);
-        const notePlaybackTime = noteEntry?.playbackTime ?? segment.note.time;
-        const parentPlaybackTime = parentEntry?.playbackTime ?? segment.parentNote.time;
-        const noteDistance = noteEntry?.distance ?? getSpeedDistanceAtTimepos(segment.note.time, previewPlaybackSpeedDistanceIndex);
-        const parentDistance = parentEntry?.distance ?? getSpeedDistanceAtTimepos(segment.parentNote.time, previewPlaybackSpeedDistanceIndex);
-
-        return {
-          note: segment.note,
-          parentNote: segment.parentNote,
-          noteBeat: segment.noteBeat,
-          parentBeat: segment.parentBeat,
-          noteTimepos,
-          parentTimepos,
-          notePlaybackTime,
-          parentPlaybackTime,
-          noteDistance,
-          parentDistance,
-          noteSpeed: noteEntry?.noteSpeed ?? parsePreviewNoteSpeed(
-            getPreviewNoteSpeedSource(
-              segment.note,
-              usesOfficialPreviewRules,
-              isPreviewNoteSpeedChangesEnabled,
-              isPreviewNoteAppearModeEnabled,
-            ),
-            noteTimepos,
-            speedDistanceIndex,
-          ),
-          parentSpeed: parsePreviewNoteSpeed(
-            getPreviewConnectorParentSpeedSource(
-              segment.parentNote,
-              usesOfficialPreviewRules,
-              isPreviewNoteSpeedChangesEnabled,
-              isPreviewNoteAppearModeEnabled,
-            ),
-            parentTimepos,
-            speedDistanceIndex,
-          ),
-          minDistance: Math.min(noteDistance, parentDistance),
-          maxDistance: Math.max(noteDistance, parentDistance),
-        };
-      })
-        .sort((a, b) => (
-          (a.minDistance - b.minDistance)
-          || (a.maxDistance - b.maxDistance)
-          || (a.note.id - b.note.id)
-        ));
-    },
-    [
-      getTimeposFromTime,
-      isPreviewNoteAppearModeEnabled,
-      isPreviewNoteSpeedChangesEnabled,
-      shouldBuildPreviewCanvasData,
-      previewHoldConnectorSegmentsSource,
-      previewNoteRenderEntryById,
-      previewPlaybackSpeedDistanceIndex,
-      speedDistanceIndex,
-      usesOfficialPreviewRules,
-    ],
-  );
-  const previewHoldConnectorDrawSegments = useMemo(
-    () => previewHoldConnectorSegments,
-    [previewHoldConnectorSegments],
-  );
-  const previewJudgementNoteEntries = useMemo(
-    () => shouldBuildPreviewCanvasData
-      ? previewNoteBeatEntriesSource.map(({ note }) => ({
-          id: note.id,
-          time: note.time,
-          type: note.type,
-          lane: note.lane,
-          width: note.width,
-        }))
-      : [],
-    [previewNoteBeatEntriesSource, shouldBuildPreviewCanvasData],
-  );
-  const previewComboTimes = useMemo(
-    () => shouldBuildPreviewCanvasData ? previewNoteBeatEntriesSource.map(({ note }) => note.time) : [],
-    [previewNoteBeatEntriesSource, shouldBuildPreviewCanvasData],
-  );
-  const previewCameraMovementSegments = useMemo(
-    () => {
-      if (!shouldBuildPreviewCanvasData) {
-        return [];
-      }
-
-      return previewHoldConnectorSegmentsSource
-        .filter(segment => segment.note.type === PINK_HOLD_CENTER_TYPE || segment.note.type === PINK_HOLD_END_TYPE)
-        .map((segment) => {
-        const startTime = segment.parentNote.time;
-        const endTime = segment.note.time;
-        const parentCenter = segment.parentNote.lane + segment.parentNote.width / 2;
-        const noteCenter = segment.note.lane + segment.note.width / 2;
-
-        return {
-          startTime,
-          endTime,
-          deltaXPosition: noteCenter - parentCenter,
-        };
-      })
-        .filter(segment => Math.abs(segment.deltaXPosition) > SNAP_EPSILON)
-        .sort((a, b) => (a.endTime - b.endTime) || (a.startTime - b.startTime));
-    },
-    [previewHoldConnectorSegmentsSource, shouldBuildPreviewCanvasData],
-  );
-  const previewCameraMovementIntervals = useMemo(
-    () => buildPreviewCameraMovementIntervals(previewCameraMovementSegments),
-    [previewCameraMovementSegments],
-  );
-  const hasPinkHoldCameraNotes = useMemo(
-    () => shouldBuildPreviewCanvasData && previewCanvasNotesSource.some(note => note.type === PINK_HOLD_CENTER_TYPE || note.type === PINK_HOLD_END_TYPE),
-    [previewCanvasNotesSource, shouldBuildPreviewCanvasData],
-  );
-  const preview3DZoomHeightCurve = useMemo(() => {
-    if (!shouldBuildPreviewCanvasData) {
-      return [];
-    }
-
-    const maxNoteTime = previewCanvasNotesSource.reduce((maxTime, note) => Math.max(maxTime, note.time), 0);
-    const curveLength = Math.max(1, Math.ceil(Math.max(timelineDuration, maxNoteTime)) + 3);
-    const heightList = Array.from({ length: curveLength }, () => 0);
-    const setHeight = (second: number, value: number) => {
-      if (second < 0 || second >= heightList.length) {
-        return;
-      }
-
-      heightList[second] = Math.max(heightList[second], value);
-    };
-
-    previewCanvasNotesSource.forEach((note) => {
-      const second = Math.floor(note.time);
-      const noteLeft = note.lane;
-      const noteRight = note.lane + note.width;
-      let heightAmount = 0;
-
-      if (noteLeft < 0) {
-        heightAmount = Math.max(heightAmount, noteLeft / -X_POSITION_COUNT);
-      }
-
-      if (noteRight > X_POSITION_COUNT) {
-        heightAmount = Math.max(heightAmount, (noteRight - X_POSITION_COUNT) / X_POSITION_COUNT);
-      }
-
-      if (heightAmount > 0) {
-        setHeight(second, heightAmount);
-        setHeight(second + 1, heightAmount);
-      }
-
-      let neighborHeightAmount = 0;
-      if (noteLeft < -X_POSITION_COUNT / 2) {
-        neighborHeightAmount = Math.max(neighborHeightAmount, noteLeft / -(X_POSITION_COUNT * 2));
-      }
-
-      if (noteRight > X_POSITION_COUNT * 1.5) {
-        neighborHeightAmount = Math.max(neighborHeightAmount, (noteRight - X_POSITION_COUNT) / (X_POSITION_COUNT * 2));
-      }
-
-      if (neighborHeightAmount > 0) {
-        setHeight(second - 1, neighborHeightAmount);
-        setHeight(second + 2, neighborHeightAmount);
-      }
-    });
-
-    return heightList;
-  }, [previewCanvasNotesSource, shouldBuildPreviewCanvasData, timelineDuration]);
-  const previewCameraTiltSegments = useMemo(
-    () => {
-      if (!shouldBuildPreviewCanvasData) {
-        return [];
-      }
-
-      return previewHoldConnectorSegments.map((segment) => {
-        const parentTimepos = roundCameraRotationToolChartValue(segment.parentTimepos);
-        const noteTimepos = roundCameraRotationToolChartValue(segment.noteTimepos);
-        const parentLane = roundCameraRotationToolChartValue(segment.parentNote.lane);
-        const noteLane = roundCameraRotationToolChartValue(segment.note.lane);
-        const parentWidth = roundCameraRotationToolChartValue(segment.parentNote.width);
-        const noteWidth = roundCameraRotationToolChartValue(segment.note.width);
-        const parentTime = getTimeFromTimepos(parentTimepos);
-        const noteTime = getTimeFromTimepos(noteTimepos);
-        const noteCenterXPosition = noteLane + noteWidth / 2;
-        const parentCenterXPosition = parentLane + parentWidth / 2;
-
-        return {
-          startTime: parentTime,
-          endTime: noteTime,
-          startTimepos: parentTimepos,
-          endTimepos: noteTimepos,
-          parentTiltDegrees: (parentCenterXPosition - X_POSITION_COUNT / 2) / PREVIEW_CONNECTOR_TILT_DIVISOR,
-          noteTiltDegrees: (noteCenterXPosition - X_POSITION_COUNT / 2) / PREVIEW_CONNECTOR_TILT_DIVISOR,
-        };
-      })
-        .filter(segment => segment.endTime - segment.startTime > SNAP_EPSILON)
-        .sort((a, b) => (a.startTime - b.startTime) || (a.endTime - b.endTime));
-    },
-    [getTimeFromTimepos, previewHoldConnectorSegments, shouldBuildPreviewCanvasData],
-  );
-  previewCameraTiltSegmentsRef.current = previewCameraTiltSegments;
-  const previewCameraTiltIntervals = useMemo(
-    () => buildPreviewCameraTiltIntervals(previewCameraTiltSegments),
-    [previewCameraTiltSegments],
-  );
-  useEffect(() => {
-    if (!isPreviewMode || !isPreviewPrecomputeEnabled || previewCanvasLoadPhase !== 'full') {
-      if ((!isPreviewMode && !canReuseFullPreviewCanvas) || !isPreviewPrecomputeEnabled) {
-        previewComboTimesRef.current = [];
-        previewChartStatisticsIndexRef.current = null;
-        previewPlaybackSpeedDistanceIndexRef.current = [];
-        previewCameraTiltIntervalsRef.current = [];
-      }
-      return;
-    }
-
-    let idleCallbackId: number | undefined;
-    let timeoutId: number | undefined;
-    let isCancelled = false;
-
-    const precomputePreviewMode = () => {
-      if (isCancelled) {
-        return;
-      }
-
-      const cachedPreviewPrecompute = previewModePrecomputeCacheRef.current;
-      const cameraTiltSegments = previewCameraTiltSegmentsRef.current;
-      const canReusePreviewPrecompute = Boolean(
-        cachedPreviewPrecompute
-        && cachedPreviewPrecompute.notes === stateRef.current.notes
-        && cachedPreviewPrecompute.speedChanges === previewSpeedChanges
-        && cachedPreviewPrecompute.bpmChanges === stateRef.current.bpmChanges
-        && cachedPreviewPrecompute.playbackSpeedDistanceIndex === previewPlaybackSpeedDistanceIndex
-        && cachedPreviewPrecompute.cameraTiltSegments === cameraTiltSegments
-      );
-      const previewPrecompute = canReusePreviewPrecompute
-        ? cachedPreviewPrecompute!
-        : {
-            notes: stateRef.current.notes,
-            speedChanges: previewSpeedChanges,
-            bpmChanges: stateRef.current.bpmChanges,
-            playbackSpeedDistanceIndex: previewPlaybackSpeedDistanceIndex,
-            cameraTiltSegments,
-            chartStatisticsIndex: previewChartStatisticsFallbackIndex,
-            cameraTiltIntervals: previewCameraTiltIntervals,
-          };
-
-      if (isCancelled) {
-        return;
-      }
-
-      previewModePrecomputeCacheRef.current = previewPrecompute;
-      previewComboTimesRef.current = previewPrecompute.chartStatisticsIndex.sortedNoteTimes;
-      previewChartStatisticsIndexRef.current = previewPrecompute.chartStatisticsIndex;
-      previewPlaybackSpeedDistanceIndexRef.current = previewPrecompute.playbackSpeedDistanceIndex;
-      previewCameraTiltIntervalsRef.current = previewPrecompute.cameraTiltIntervals;
-    };
-
-    if ('requestIdleCallback' in window) {
-      idleCallbackId = window.requestIdleCallback(precomputePreviewMode, { timeout: 500 });
-    } else {
-      timeoutId = window.setTimeout(precomputePreviewMode, 0);
-    }
-
-    return () => {
-      isCancelled = true;
-      if (idleCallbackId !== undefined) {
-        window.cancelIdleCallback(idleCallbackId);
-      }
-      if (timeoutId !== undefined) {
-        window.clearTimeout(timeoutId);
-      }
-    };
-  }, [
-    getTimeFromTimepos,
-    canReuseFullPreviewCanvas,
-    isPreviewMode,
-    isPreviewPrecomputeEnabled,
-    previewCanvasLoadPhase,
-    previewCameraTiltIntervals,
-    previewCameraTiltSegments,
-    previewPlaybackSpeedDistanceIndex,
-    previewSpeedChanges,
-    previewChartStatisticsFallbackIndex,
-  ]);
-  const previewMinimumNoteSpeedMagnitude = useMemo(
-    () => previewNoteRenderEntries.reduce((minimumMagnitude, entry) => (
-      entry.noteSpeed.kind === 'multiplier'
-        ? Math.min(minimumMagnitude, Math.max(0.05, Math.abs(entry.noteSpeed.multiplier)))
-        : minimumMagnitude
-    ), 1),
-    [previewNoteRenderEntries],
-  );
 
   const finishPendingDrag = useCallback(() => {
     if (dragUpdateFrameRef.current) {
@@ -2734,16 +1725,8 @@ export default function Editor({
     setActiveLeftPanel('editInfo');
   };
 
-  const getHitSoundContext = useCallback(() => {
-    if (hitSoundContextRef.current) return hitSoundContextRef.current;
-
-    const AudioContextCtor = getAudioContextCtor();
-    if (!AudioContextCtor) return null;
-
-    const context = new AudioContextCtor({ latencyHint: 'interactive' });
-    hitSoundContextRef.current = context;
-    return context;
-  }, []);
+  // Hit sounds share the music's AudioContext, so both are scheduled on one hardware clock.
+  const getHitSoundContext = useCallback(() => songClockRef.current?.ctx ?? null, []);
 
   const loadHitSoundBuffer = useCallback(async (soundUrl: string) => {
     const cachedBuffer = hitSoundBuffersRef.current.get(soundUrl);
@@ -2774,7 +1757,9 @@ export default function Editor({
     return loadPromise;
   }, [getHitSoundContext]);
 
-  const playHitSound = useCallback((soundUrl: string, delaySeconds = 0) => {
+  // `startAtContextTime` comes from SongClock.contextTimeAt, i.e. the exact AudioContext time the
+  // music sample for that chart time is scheduled at. Music and hitsound then share every latency.
+  const playHitSound = useCallback((soundUrl: string, startAtContextTime: number) => {
     if (getHitSoundVolume(soundUrl, tapSoundVolume, flickSoundVolume) <= 0) {
       return;
     }
@@ -2800,7 +1785,7 @@ export default function Editor({
       gain.disconnect();
     };
 
-    source.start(context.currentTime + Math.max(0, delaySeconds));
+    source.start(Math.max(context.currentTime, startAtContextTime));
   }, [flickSoundVolume, getHitSoundContext, loadHitSoundBuffer, tapSoundVolume]);
 
   const prepareHitSounds = useCallback(() => {
@@ -2830,16 +1815,23 @@ export default function Editor({
         }
       });
       activeHitSounds.current.clear();
-      hitSoundContextRef.current?.close().catch(() => {});
-      hitSoundContextRef.current = null;
-      musicAudioContextRef.current = null;
-      musicSourceRef.current = null;
-      musicGainRef.current = null;
     };
   }, [prepareHitSounds]);
 
+  /**
+   * Moves the playhead, playing or paused. The song clock is the single source of playback time:
+   * seeking it while paused only stores a number, and while playing it restarts the buffer source
+   * at the exact sample, so there is no media-element seek that can land somewhere else.
+   */
+  const seekPlaybackTo = (time: number) => {
+    const target = Math.max(0, time);
+    songClockRef.current?.seek(target);
+    stateRef.current.currentTime = target;
+    resetHitSoundScheduler(target, true);
+    return target;
+  };
+
   const handleSeekChange = useCallback((e: React.ChangeEvent<HTMLInputElement> | React.FormEvent<HTMLInputElement>) => {
-    stopHitsounds();
     const rawTargetTime = parseFloat(e.currentTarget.value);
     const targetTime = Number.isFinite(rawTargetTime)
       ? Math.min(rawTargetTime, timelineDuration || rawTargetTime)
@@ -2852,53 +1844,14 @@ export default function Editor({
           snapBeatToMeasureDivision(getBeatAtTime(targetTime, sortedChanges), effectiveGridZoom, sortedChanges),
           sortedChanges,
         );
-    const shouldHidePastPreviewNotes = isPreviewMode && newTime > stateRef.current.currentTime;
-    resetPreviewJudgementState(newTime, shouldHidePastPreviewNotes);
-    
+
     setCurrentTime(newTime);
-    stateRef.current.currentTime = newTime;
-    stateRef.current.playbackStartTime = newTime;
-    const seekStartTime = performance.now();
-    stateRef.current.playbackStartPerformanceTime = seekStartTime;
-    stateRef.current.playbackAudioClockReadyTime = seekStartTime + AUDIO_CLOCK_HANDOFF_DELAY_MS;
-    lastPlayedTimeRef.current = newTime;
-    hitSoundCursorRef.current = findHitSoundCursor(newTime);
-    scheduledHitSoundKeysRef.current.clear();
-    
-    if (audioRef.current && !isDraggingProgress.current) {
-      const audio = audioRef.current;
-      const seekRequestId = audioSeekRequestIdRef.current + 1;
-      audioSeekRequestIdRef.current = seekRequestId;
-      const mediaTargetTime = getMediaTimeFromPlaybackTime(
-        newTime,
-        offsetInSeconds,
-        audioTimingCorrectionRef.current,
-      );
-      const alignClockAfterSeek = () => {
-        audio.removeEventListener('seeked', alignClockAfterSeek);
-        if (audioSeekRequestIdRef.current !== seekRequestId || !stateRef.current.isPlaying) {
-          return;
-        }
-
-        anchorPlaybackClock(getIntendedPlaybackTime(audio, offsetInSeconds, newTime));
-      };
-
-      if (stateRef.current.isPlaying) {
-        audio.addEventListener('seeked', alignClockAfterSeek, { once: true });
-      }
-
-      cancelPendingAudioSeek();
-      audio.currentTime = mediaTargetTime;
-
-      if (stateRef.current.isPlaying && !audio.seeking) {
-        alignClockAfterSeek();
-      }
-    }
+    seekPlaybackTo(newTime);
     if (timeDisplayRef.current && projectData) {
       timeDisplayRef.current.textContent = formatTimelineMeasureProgress(newTime);
     }
     renderPausedTimelineAtFullFps();
-  }, [projectData, offsetInSeconds, effectiveGridZoom, formatTimelineMeasureProgress, isPreviewMode, renderPausedTimelineAtFullFps, resetPreviewJudgementState, timedBpmChanges, timelineDuration]);
+  }, [projectData, effectiveGridZoom, formatTimelineMeasureProgress, isPreviewMode, renderPausedTimelineAtFullFps, timedBpmChanges, timelineDuration]);
 
   const beginProgressSeek = useCallback(() => {
     isDraggingProgress.current = true;
@@ -2909,86 +1862,44 @@ export default function Editor({
       return;
     }
 
-    playRequestIdRef.current += 1;
-    cancelPlaybackSyncVerification();
-    clearPlayTimeout();
     stopHitsounds();
-
-    const audio = audioRef.current;
-    const seekStartTime = Math.max(0, getPlaybackTimeFromClock(audio, offsetInSeconds));
-    audio?.pause();
+    const seekStartTime = songClockRef.current?.pause() ?? stateRef.current.currentTime;
     cancelEditorUpdate();
 
     stateRef.current.isPlaying = false;
     stateRef.current.currentTime = seekStartTime;
-    stateRef.current.playbackStartTime = seekStartTime;
-    stateRef.current.playbackStartPerformanceTime = performance.now();
-    stateRef.current.playbackAudioClockReadyTime = 0;
     setIsPlaying(false);
     setCurrentTime(seekStartTime);
-    lastPlayedTimeRef.current = seekStartTime;
-    hitSoundCursorRef.current = findHitSoundCursor(seekStartTime);
-    scheduledHitSoundKeysRef.current.clear();
+    resetHitSoundScheduler(seekStartTime);
 
     if (timeDisplayRef.current && projectData) {
       timeDisplayRef.current.textContent = formatTimelineMeasureProgress(seekStartTime);
     }
     updateProgressBarValue(seekStartTime, true);
-  }, [cancelEditorUpdate, formatTimelineMeasureProgress, offsetInSeconds, projectData]);
+  }, [cancelEditorUpdate, formatTimelineMeasureProgress, projectData]);
 
-  const finishProgressSeek = useCallback(async (isStillInteractive: boolean) => {
+  const finishProgressSeek = useCallback((isStillInteractive: boolean) => {
     isDraggingProgress.current = false;
     isProgressBarInteractive.current = isStillInteractive;
 
     const shouldResume = shouldResumeAfterProgressSeekRef.current;
     shouldResumeAfterProgressSeekRef.current = false;
 
-    const audio = audioRef.current;
-    if (!audio || !projectData) {
+    const clock = songClockRef.current;
+    if (!clock || !projectData) {
       return;
     }
 
-    const seekTime = Math.max(0, stateRef.current.currentTime);
-    const playRequestId = playRequestIdRef.current + 1;
-    playRequestIdRef.current = playRequestId;
-    clearPlayTimeout();
-    stopHitsounds();
-
-    await seekAudioToTime(
-      audio,
-      getMediaTimeFromPlaybackTime(seekTime, offsetInSeconds, audioTimingCorrectionRef.current),
-    );
-
-    if (playRequestIdRef.current !== playRequestId) {
-      return;
-    }
-
-    const calibratedSeekTime = getIntendedPlaybackTime(audio, offsetInSeconds, seekTime);
-    anchorPlaybackClock(calibratedSeekTime);
-
+    const seekTime = seekPlaybackTo(stateRef.current.currentTime);
     if (!shouldResume) {
       return;
     }
 
-    const musicContext = setupMusicGain();
-    if (musicContext?.state === 'suspended') {
-      await musicContext.resume().catch(() => {});
-    }
-    applyAudioPlaybackSpeed(audio, stateRef.current.playbackSpeed);
     void prepareHitSounds();
+    void clock.play(seekTime);
     stateRef.current.isPlaying = true;
     setIsPlaying(true);
-
-    stateRef.current.isPlaybackClockPending = true;
-    verifyPlaybackSync(offsetInSeconds);
-    await audio.play().catch(() => {});
-    if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying) {
-      await waitForAudioPlaybackReady(audio, playRequestId);
-    }
-    if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying) {
-      syncPlaybackToAudioClock(audio, offsetInSeconds, calibratedSeekTime);
-    }
-  }, [offsetInSeconds, prepareHitSounds, projectData, setupMusicGain]);
+  }, [prepareHitSounds, projectData]);
 
   const stopHitsounds = () => {
     activeHitSounds.current.forEach(source => {
@@ -3030,179 +1941,8 @@ export default function Editor({
     return low;
   };
 
-  const getIntendedPlaybackTime = (
-    audio: HTMLAudioElement | null,
-    offsetInSeconds: number,
-    fallbackTime: number,
-  ) => {
-    const correction = audioTimingCorrectionRef.current;
-    const rawPlaybackTime = audio && correction.isMediaClockReliable && !audio.paused && !audio.seeking
-      ? getPlaybackTimeFromMediaTime(audio.currentTime, offsetInSeconds, correction)
-      : fallbackTime;
-    const clampedPlaybackTime = Math.max(0, rawPlaybackTime);
-    const timedChanges = timedBpmChangesRef.current;
-    const intendedBeat = getBeatAtTime(clampedPlaybackTime, timedChanges);
-    return getTimeAtBeat(intendedBeat, timedChanges);
-  };
-
-  const anchorPlaybackClock = (time: number, now = performance.now()) => {
-    stateRef.current.currentTime = time;
-    stateRef.current.playbackStartTime = time;
-    stateRef.current.playbackStartPerformanceTime = now;
-    stateRef.current.playbackAudioClockReadyTime = now + AUDIO_CLOCK_HANDOFF_DELAY_MS;
-    stateRef.current.isPlaybackClockPending = false;
-    playbackSyncAnchorRef.current = null;
-    playbackSyncDriftSamplesRef.current = [];
-    resetHitSoundScheduler(time, true);
-  };
-
-  const cancelPlaybackSyncVerification = () => {
-    playbackSyncVerifyRequestIdRef.current += 1;
-    if (playbackSyncVerifyTimeoutRef.current !== undefined) {
-      window.clearTimeout(playbackSyncVerifyTimeoutRef.current);
-      playbackSyncVerifyTimeoutRef.current = undefined;
-    }
-  };
-
-  // Where the song actually is, in chart time, including the user-set offset.
-  const getSongPlaybackTime = (audio: HTMLAudioElement, offsetInSeconds: number) => (
-    getPlaybackTimeFromMediaTime(audio.currentTime, offsetInSeconds, audioTimingCorrectionRef.current)
-  );
-
-  // Where the hitsound scheduler thinks playback is. Read directly rather than through
-  // getPlaybackTimeFromClock so the check never sees that function's own drift correction.
-  const getScheduledPlaybackTime = (now: number) => Math.max(
-    0,
-    stateRef.current.playbackStartTime
-      + ((now - stateRef.current.playbackStartPerformanceTime) / 1000) * stateRef.current.playbackSpeed,
-  );
-
-  // Resuming leaves the clock anchored on a single, early reading of the media element, and any
-  // error in it becomes a fixed offset between the song and the hitsounds. Sample the gap a few
-  // times while the element settles, correct immediately if it is grossly wrong, and otherwise
-  // apply one correction at the end using the median so element jitter cannot drive it.
-  const verifyPlaybackSync = (offsetInSeconds: number) => {
-    cancelPlaybackSyncVerification();
-    const verifyRequestId = playbackSyncVerifyRequestIdRef.current;
-    const sampledDrifts: number[] = [];
-    let attemptsLeft = PLAYBACK_SYNC_VERIFY_SAMPLES;
-    let waitsLeft = PLAYBACK_SYNC_VERIFY_MAX_WAITS;
-
-    const runAttempt = () => {
-      playbackSyncVerifyTimeoutRef.current = undefined;
-
-      if (playbackSyncVerifyRequestIdRef.current !== verifyRequestId || !stateRef.current.isPlaying) {
-        return;
-      }
-
-      const audio = audioRef.current;
-      const isAudioReadable = Boolean(
-        audio
-        && !audio.paused
-        && !audio.seeking
-        && audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
-      );
-
-      if (!audio || !isAudioReadable || stateRef.current.isPlaybackClockPending) {
-        // Not sounding yet: an offset lead-in, a seek still settling, or buffering. Wait rather
-        // than spending the sample budget, so verification still happens once the song starts.
-        waitsLeft -= 1;
-        if (waitsLeft > 0) {
-          playbackSyncVerifyTimeoutRef.current = window.setTimeout(runAttempt, PLAYBACK_SYNC_VERIFY_INTERVAL_MS);
-        }
-        return;
-      }
-
-      attemptsLeft -= 1;
-      const now = performance.now();
-      const songTime = getSongPlaybackTime(audio, offsetInSeconds);
-      const drift = songTime - getScheduledPlaybackTime(now);
-
-      if (Math.abs(drift) > AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS) {
-        // Far enough out to be obvious. Re-seat now instead of waiting for the window to end.
-        anchorPlaybackClock(songTime, now);
-        sampledDrifts.length = 0;
-      } else {
-        sampledDrifts.push(drift);
-      }
-
-      if (attemptsLeft > 0) {
-        playbackSyncVerifyTimeoutRef.current = window.setTimeout(runAttempt, PLAYBACK_SYNC_VERIFY_INTERVAL_MS);
-        return;
-      }
-
-      if (sampledDrifts.length === 0) {
-        return;
-      }
-
-      const orderedDrifts = [...sampledDrifts].sort((a, b) => a - b);
-      const medianDrift = orderedDrifts[Math.floor(orderedDrifts.length / 2)];
-      if (Math.abs(medianDrift) <= PLAYBACK_SYNC_TOLERANCE_SECONDS) {
-        return;
-      }
-
-      const settledAudio = audioRef.current;
-      if (!settledAudio || settledAudio.paused || settledAudio.seeking) {
-        return;
-      }
-
-      anchorPlaybackClock(getSongPlaybackTime(settledAudio, offsetInSeconds), performance.now());
-    };
-
-    playbackSyncVerifyTimeoutRef.current = window.setTimeout(runAttempt, PLAYBACK_SYNC_VERIFY_INTERVAL_MS);
-  };
-
-  const syncPlaybackToAudioClock = (audio: HTMLAudioElement, offsetInSeconds: number, fallbackTime: number) => {
-    // The element can still be sitting at a pre-seek position here, most often after a burst of
-    // scroll seeks. Move the song to where playback is meant to be instead of dragging the editor
-    // back to the stale position, which is what read as the song never updating.
-    if (correctAudioSeekMismatch(audio, offsetInSeconds, fallbackTime)) {
-      anchorPlaybackClock(fallbackTime);
-      verifyPlaybackSync(offsetInSeconds);
-      return;
-    }
-
-    const now = performance.now();
-    anchorPlaybackClock(getIntendedPlaybackTime(audio, offsetInSeconds, fallbackTime), now);
-    verifyPlaybackSync(offsetInSeconds);
-  };
-
-  const waitForAudioPlaybackReady = (audio: HTMLAudioElement, playRequestId: number) => new Promise<void>((resolve) => {
-    if (playRequestIdRef.current !== playRequestId || !stateRef.current.isPlaying) {
-      resolve();
-      return;
-    }
-
-    if (!audio.paused && !audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-      requestAnimationFrame(() => resolve());
-      return;
-    }
-
-    let settled = false;
-    let timeoutId: number | undefined;
-
-    const finish = () => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      if (timeoutId !== undefined) {
-        window.clearTimeout(timeoutId);
-      }
-      audio.removeEventListener('playing', finish);
-      audio.removeEventListener('timeupdate', finish);
-      audio.removeEventListener('seeked', finish);
-      requestAnimationFrame(() => resolve());
-    };
-
-    audio.addEventListener('playing', finish);
-    audio.addEventListener('timeupdate', finish);
-    audio.addEventListener('seeked', finish);
-    timeoutId = window.setTimeout(finish, AUDIO_CLOCK_HANDOFF_DELAY_MS);
-  });
-
   const scheduleHitSoundsThrough = useCallback((currentTime: number, activePlaybackSpeed: number) => {
+    const clock = songClockRef.current;
     const events = hitSoundEventsRef.current;
     const lookaheadSeconds = document.hidden
       ? Math.max(HIT_SOUND_LOOKAHEAD_SECONDS, 1.25)
@@ -3210,7 +1950,7 @@ export default function Editor({
     const scheduleUntil = currentTime + lookaheadSeconds * activePlaybackSpeed;
     const lastScheduledTime = lastPlayedTimeRef.current;
 
-    if (events.length === 0) {
+    if (events.length === 0 || !clock) {
       lastPlayedTimeRef.current = scheduleUntil;
       return;
     }
@@ -3230,7 +1970,7 @@ export default function Editor({
       const event = events[cursor];
       if (!scheduledHitSoundKeysRef.current.has(event.key)) {
         scheduledHitSoundKeysRef.current.add(event.key);
-        playHitSound(event.soundUrl, (event.time - currentTime) / activePlaybackSpeed);
+        playHitSound(event.soundUrl, clock.contextTimeAt(event.time));
       }
       cursor += 1;
     }
@@ -3239,319 +1979,58 @@ export default function Editor({
     lastPlayedTimeRef.current = scheduleUntil;
   }, [playHitSound]);
 
-  const getPlaybackTimeFromClock = (audio: HTMLAudioElement | null, offsetInSeconds: number) => {
-    const now = performance.now();
+  // Playback time straight from the song clock (AudioContext time minus output latency). There is
+  // nothing to drift against, so reading it is pure and every caller in a frame agrees.
+  const getPlaybackTimeFromClock = () => (
+    songClockRef.current?.getTime() ?? stateRef.current.currentTime
+  );
 
-    // Playback was requested but the song has not started sounding yet (seek / play / ready
-    // handshake still pending). Hold the clock at the anchor so the hitsound scheduler cannot
-    // run ahead of the music during that gap; anchorPlaybackClock releases it once audio runs.
-    if (stateRef.current.isPlaybackClockPending) {
-      return Math.max(0, stateRef.current.playbackStartTime);
-    }
-
-    const projectedTime = Math.max(
-      0,
-      stateRef.current.playbackStartTime
-        + ((now - stateRef.current.playbackStartPerformanceTime) / 1000) * stateRef.current.playbackSpeed,
-    );
-
-    if (
-      audio
-      && audioTimingCorrectionRef.current.isMediaClockReliable
-      && !audio.paused
-      && !audio.seeking
-      && now >= stateRef.current.playbackAudioClockReadyTime
-    ) {
-      const audioTime = getPlaybackTimeFromMediaTime(
-        audio.currentTime,
-        offsetInSeconds,
-        audioTimingCorrectionRef.current,
-      );
-      const timedChanges = timedBpmChangesRef.current;
-      const intendedAudioTime = getTimeAtBeat(getBeatAtTime(audioTime, timedChanges), timedChanges);
-      const audioDrift = intendedAudioTime - projectedTime;
-      if (Math.abs(audioDrift) > AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS) {
-        stateRef.current.playbackStartTime = intendedAudioTime;
-        stateRef.current.playbackStartPerformanceTime = now;
-        // The clock just jumped to match the song. Hitsounds already queued on the audio
-        // context were timed against the pre-jump clock, so drop them and re-seat the cursor;
-        // otherwise every drift correction leaves the hitsounds offset from the music.
-        playbackSyncAnchorRef.current = null;
-        playbackSyncDriftSamplesRef.current = [];
-        resetHitSoundScheduler(intendedAudioTime, true);
-        return intendedAudioTime;
-      }
-    }
-
-    return projectedTime;
-  };
-
-  const clearPlayTimeout = () => {
-    if (playTimeoutRef.current !== undefined) {
-      window.clearTimeout(playTimeoutRef.current);
-      playTimeoutRef.current = undefined;
-    }
-  };
+  // Kept as the per-frame read in update(); with one clock there is nothing left to commit.
+  const commitPlaybackClock = () => getPlaybackTimeFromClock();
 
   const changePlaybackSpeed = (nextSpeed: number) => {
-    const audio = audioRef.current;
-    const now = performance.now();
-    const offsetInSeconds = parseFloat(offset.toString()) / 1000;
-    const playbackTime = getPlaybackTimeFromClock(audio, offsetInSeconds);
-
     stateRef.current.playbackSpeed = nextSpeed;
-    stateRef.current.playbackStartTime = playbackTime;
-    stateRef.current.playbackStartPerformanceTime = now;
-    stateRef.current.playbackAudioClockReadyTime = now + AUDIO_CLOCK_HANDOFF_DELAY_MS;
-
-    if (audio) {
-      applyAudioPlaybackSpeed(audio, nextSpeed);
-    }
-
-    if (stateRef.current.isPlaying && audio && audio.paused && offsetInSeconds > 0) {
-      clearPlayTimeout();
-      const audioStartTime = playbackTime - offsetInSeconds;
-      audioSeekRequestIdRef.current += 1;
-
-      if (audioStartTime < 0) {
-        audio.currentTime = audioTimingCorrectionRef.current.mediaStartTime;
-        playTimeoutRef.current = window.setTimeout(() => {
-          playTimeoutRef.current = undefined;
-          if (stateRef.current.isPlaying && audioRef.current) {
-            applyAudioPlaybackSpeed(audioRef.current, stateRef.current.playbackSpeed);
-            audioRef.current.play().catch(() => {});
-          }
-        }, (-audioStartTime / nextSpeed) * 1000);
-      } else {
-        audio.currentTime = getMediaTimeFromPlaybackTime(
-          playbackTime,
-          offsetInSeconds,
-          audioTimingCorrectionRef.current,
-        );
-        audio.play().catch(() => {});
-      }
+    songClockRef.current?.setRate(nextSpeed);
+    if (stateRef.current.isPlaying) {
+      resetHitSoundScheduler(getPlaybackTimeFromClock(), true);
     }
 
     setPlaybackSpeed(nextSpeed);
     setIsPlaybackSpeedMenuOpen(false);
   };
 
-  const cancelPendingAudioSeek = () => {
-    if (pendingAudioSeekTimeoutRef.current !== undefined) {
-      window.clearTimeout(pendingAudioSeekTimeoutRef.current);
-      pendingAudioSeekTimeoutRef.current = undefined;
-    }
-    pendingAudioSeekMediaTimeRef.current = null;
-  };
-
-  const applyPendingAudioSeek = () => {
-    const mediaTime = pendingAudioSeekMediaTimeRef.current;
-    cancelPendingAudioSeek();
-
-    const audio = audioRef.current;
-    if (!audio || mediaTime === null) {
-      return;
-    }
-
-    audioSeekRequestIdRef.current += 1;
-    const seekRequestId = audioSeekRequestIdRef.current;
-
-    // Nothing else checks this seek: it lands while playback is stopped, and by the time the
-    // user resumes, a position that quietly missed reads as the song being out of sync with
-    // the hitsounds. Confirm where it settled and re-issue once if it missed.
-    const confirmSeekLanding = () => {
-      audio.removeEventListener('seeked', confirmSeekLanding);
-      if (audioSeekRequestIdRef.current !== seekRequestId) {
-        return;
-      }
-
-      if (Math.abs(audio.currentTime - mediaTime) > AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS) {
-        audio.currentTime = mediaTime;
-      }
-    };
-
-    audio.addEventListener('seeked', confirmSeekLanding);
-    audio.currentTime = mediaTime;
-  };
-
-  // Scrubbing the timeline produces a seek target per wheel event. Applying each one hammers the
-  // media element's decoder, and after a burst of back-and-forth seeks it can settle nowhere near
-  // the last requested position, which is what left the song playing from the pre-scroll spot.
-  // The element is paused while scrolling, so only the final target of a gesture matters.
-  const queueAudioSeek = (mediaTime: number) => {
-    if (!audioRef.current) {
-      return;
-    }
-
-    pendingAudioSeekMediaTimeRef.current = mediaTime;
-    if (pendingAudioSeekTimeoutRef.current !== undefined) {
-      window.clearTimeout(pendingAudioSeekTimeoutRef.current);
-    }
-
-    pendingAudioSeekTimeoutRef.current = window.setTimeout(() => {
-      pendingAudioSeekTimeoutRef.current = undefined;
-      applyPendingAudioSeek();
-    }, AUDIO_SCROLL_SEEK_DEBOUNCE_MS);
-  };
-
-  // Re-seek when the element did not end up where we asked. Returns true if a correction was
-  // issued, in which case the element is seeking again and its clock must not be trusted yet.
-  const correctAudioSeekMismatch = (
-    audio: HTMLAudioElement,
-    offsetInSeconds: number,
-    intendedTime: number,
-  ) => {
-    const intendedMediaTime = getMediaTimeFromPlaybackTime(
-      intendedTime,
-      offsetInSeconds,
-      audioTimingCorrectionRef.current,
-    );
-
-    if (audio.seeking || Math.abs(audio.currentTime - intendedMediaTime) <= AUDIO_SEEK_MISMATCH_TOLERANCE_SECONDS) {
-      return false;
-    }
-
-    cancelPendingAudioSeek();
-    audioSeekRequestIdRef.current += 1;
-    audio.currentTime = intendedMediaTime;
-    return true;
-  };
-
-  const seekAudioToTime = (audio: HTMLAudioElement, time: number) => new Promise<void>((resolve) => {
-    cancelPendingAudioSeek();
-    audioSeekRequestIdRef.current += 1;
-    const targetTime = Math.max(0, time);
-    let settled = false;
-    let hasRetried = false;
-    let timeoutId: number | undefined;
-
-    const finish = () => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      if (timeoutId !== undefined) {
-        window.clearTimeout(timeoutId);
-      }
-      audio.removeEventListener('seeked', handleSeeked);
-      resolve();
-    };
-
-    const handleSeeked = () => {
-      // Seeks issued back to back can land off target. Re-issue once instead of starting
-      // playback from a position the editor never asked for.
-      if (!hasRetried && Math.abs(audio.currentTime - targetTime) > AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS) {
-        hasRetried = true;
-        audio.currentTime = targetTime;
-        return;
-      }
-
-      finish();
-    };
-
-    audio.addEventListener('seeked', handleSeeked);
-    timeoutId = window.setTimeout(finish, AUDIO_SEEK_TIMEOUT_MS);
-    audio.currentTime = targetTime;
-
-    if (!audio.seeking && Math.abs(audio.currentTime - targetTime) <= AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS) {
-      finish();
-    }
-  });
-
-  const loopPlaybackToBeginning = useCallback(async () => {
-    const audio = audioRef.current;
-    if (!audio || !projectData || isLoopingPlaybackRef.current) return;
+  const loopPlaybackToBeginning = useCallback(() => {
+    const clock = songClockRef.current;
+    if (!clock || !projectData || isLoopingPlaybackRef.current) return;
 
     isLoopingPlaybackRef.current = true;
-    const playRequestId = playRequestIdRef.current + 1;
-    playRequestIdRef.current = playRequestId;
-    clearPlayTimeout();
-    stopHitsounds();
-
     const loopStartTime = 0;
-    resetPreviewJudgementState(loopStartTime);
-    const now = performance.now();
-    const offsetInSeconds = parseFloat(offset.toString()) / 1000;
-    const activePlaybackSpeed = stateRef.current.playbackSpeed;
-    const sortedChanges = convertBpmChangesToTime(stateRef.current.bpmChanges);
 
     setCurrentTime(loopStartTime);
     if (shouldUpdateLiveStatsRef.current) {
       setLiveStatsTime(loopStartTime);
     }
-    stateRef.current.currentTime = loopStartTime;
-    stateRef.current.playbackStartTime = loopStartTime;
-    stateRef.current.playbackStartPerformanceTime = now;
-    stateRef.current.playbackAudioClockReadyTime = now + AUDIO_CLOCK_HANDOFF_DELAY_MS;
     stateRef.current.isPlaying = true;
-    lastPlayedTimeRef.current = loopStartTime;
-    hitSoundCursorRef.current = findHitSoundCursor(loopStartTime);
-    scheduledHitSoundKeysRef.current.clear();
+    void clock.play(loopStartTime);
+    stateRef.current.currentTime = loopStartTime;
+    resetHitSoundScheduler(loopStartTime, true);
 
     if (timeDisplayRef.current) {
       timeDisplayRef.current.textContent = formatTimelineMeasureProgress(loopStartTime);
     }
     updateProgressBarValue(loopStartTime, true);
-
-    applyAudioPlaybackSpeed(audio, activePlaybackSpeed);
-    stateRef.current.isPlaybackClockPending = offsetInSeconds <= 0;
-    verifyPlaybackSync(offsetInSeconds);
-
-    if (offsetInSeconds > 0) {
-      audio.pause();
-      cancelPendingAudioSeek();
-      audioSeekRequestIdRef.current += 1;
-      audio.currentTime = audioTimingCorrectionRef.current.mediaStartTime;
-      playTimeoutRef.current = window.setTimeout(() => {
-        playTimeoutRef.current = undefined;
-        if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying && audioRef.current) {
-          applyAudioPlaybackSpeed(audioRef.current, stateRef.current.playbackSpeed);
-          audioRef.current.play()
-            .then(() => {
-              if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying && audioRef.current) {
-                waitForAudioPlaybackReady(audioRef.current, playRequestId)
-                  .then(() => {
-                    if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying && audioRef.current) {
-                      syncPlaybackToAudioClock(audioRef.current, offsetInSeconds, loopStartTime + offsetInSeconds);
-                    }
-                  });
-              }
-            })
-            .catch(() => {});
-        }
-      }, (offsetInSeconds / activePlaybackSpeed) * 1000);
-      isLoopingPlaybackRef.current = false;
-      return;
-    }
-
-    await seekAudioToTime(
-      audio,
-      getMediaTimeFromPlaybackTime(loopStartTime, offsetInSeconds, audioTimingCorrectionRef.current),
-    );
-    if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying) {
-      await audio.play().catch(() => {});
-      if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying) {
-        await waitForAudioPlaybackReady(audio, playRequestId);
-      }
-      if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying) {
-        syncPlaybackToAudioClock(audio, offsetInSeconds, loopStartTime);
-      }
-    }
     isLoopingPlaybackRef.current = false;
-  }, [effectiveGridZoom, formatTimelineMeasureProgress, offset, projectData, resetPreviewJudgementState]);
+  }, [formatTimelineMeasureProgress, projectData]);
 
-  const togglePlay = useCallback(async () => {
-    if (!audioRef.current || !projectData) return;
-    const offsetInSeconds = parseFloat(offset.toString()) / 1000;
-    
+  const togglePlay = useCallback(() => {
+    const clock = songClockRef.current;
+    if (!clock || !projectData) return;
+    // Still decoding: starting now would run the chart without its music.
+    if (!stateRef.current.isPlaying && playbackAudioUrl && !clock.buffer) return;
+
     if (stateRef.current.isPlaying) {
-      playRequestIdRef.current += 1;
-      cancelPlaybackSyncVerification();
-      const playbackTime = Math.max(0, getPlaybackTimeFromClock(audioRef.current, offsetInSeconds));
       stopHitsounds();
-      audioRef.current.pause();
-      clearPlayTimeout();
+      const playbackTime = clock.pause();
       cancelEditorUpdate();
       stateRef.current.isPlaying = false;
       setIsPlaying(false);
@@ -3563,137 +2042,31 @@ export default function Editor({
             snapBeatToMeasureDivision(getBeatAtTime(playbackTime, sortedChanges), effectiveGridZoom, sortedChanges),
             sortedChanges,
           );
-      resetPreviewJudgementState(snappedTime);
-      
+
       setCurrentTime(snappedTime);
-      stateRef.current.currentTime = snappedTime;
-      stateRef.current.playbackStartTime = snappedTime;
-      stateRef.current.playbackStartPerformanceTime = performance.now();
-      stateRef.current.playbackAudioClockReadyTime = 0;
-      stateRef.current.isPlaybackClockPending = false;
-      lastPlayedTimeRef.current = snappedTime;
-      hitSoundCursorRef.current = findHitSoundCursor(snappedTime);
-      queueAudioSeek(getMediaTimeFromPlaybackTime(
-        snappedTime,
-        offsetInSeconds,
-        audioTimingCorrectionRef.current,
-      ));
+      seekPlaybackTo(snappedTime);
       if (timeDisplayRef.current) {
         timeDisplayRef.current.textContent = formatTimelineMeasureProgress(snappedTime);
       }
       updateProgressBarValue(snappedTime, true);
     } else {
-      const playRequestId = playRequestIdRef.current + 1;
-      playRequestIdRef.current = playRequestId;
       stopHitsounds();
       const playbackStartTime = Math.max(0, stateRef.current.currentTime);
-      resetPreviewJudgementState(playbackStartTime, isPreviewMode);
-      const musicContext = setupMusicGain();
-      if (musicContext?.state === 'suspended') {
-        musicContext.resume().catch(() => {});
-      }
-      applyAudioPlaybackSpeed(audioRef.current, stateRef.current.playbackSpeed);
       void prepareHitSounds();
-      const playbackClockStart = performance.now();
-      stateRef.current.isPlaying = true;
+      resetHitSoundScheduler(playbackStartTime);
+      // Synchronous: the clock is anchored to the exact AudioContext time the music starts at,
+      // including a positive-offset lead-in, which simply delays the source's start.
+      void clock.play(playbackStartTime);
       stateRef.current.currentTime = playbackStartTime;
-      stateRef.current.playbackStartTime = playbackStartTime;
-      stateRef.current.playbackStartPerformanceTime = playbackClockStart;
-      stateRef.current.playbackAudioClockReadyTime = playbackClockStart + AUDIO_CLOCK_HANDOFF_DELAY_MS;
-      // Seeking and starting the media element takes real time, and after a scroll that seek is
-      // never a no-op. Freeze the clock until the audio reports it is running so hitsounds are
-      // not scheduled for chart time the song has not reached yet.
-      stateRef.current.isPlaybackClockPending = true;
+      stateRef.current.isPlaying = true;
       setIsPlaying(true);
-      // Arm the check here rather than only after the seek/play/ready chain: that chain returns
-      // early whenever the play request is superseded, which would skip validation entirely.
-      verifyPlaybackSync(offsetInSeconds);
-      hitSoundCursorRef.current = findHitSoundCursor(playbackStartTime);
-      scheduledHitSoundKeysRef.current.clear();
-      lastPlayedTimeRef.current = playbackStartTime;
-      // Apply offset here. If delay (offset > 0), wait. If advance (offset < 0), seek.
-      if (offsetInSeconds > 0) {
-        // Delay music: Editor starts at current time, Music starts playing after offsetInSeconds past audio seek point
-        const audioStartTime = playbackStartTime - offsetInSeconds;
-        if (audioStartTime < 0) {
-          // Lead-in: the chart is meant to run ahead of the music here, so the clock must not be
-          // held. Hitsounds before the music starts are intentional in this branch.
-          stateRef.current.isPlaybackClockPending = false;
-          audioRef.current.pause();
-          cancelPendingAudioSeek();
-          audioSeekRequestIdRef.current += 1;
-          audioRef.current.currentTime = audioTimingCorrectionRef.current.mediaStartTime;
-          const audioDelaySeconds = -audioStartTime / stateRef.current.playbackSpeed;
-          playTimeoutRef.current = window.setTimeout(() => {
-            playTimeoutRef.current = undefined;
-            if (playRequestIdRef.current === playRequestId && audioRef.current) {
-              applyAudioPlaybackSpeed(audioRef.current, stateRef.current.playbackSpeed);
-              audioRef.current.play()
-                .then(() => {
-                  if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying && audioRef.current) {
-                    waitForAudioPlaybackReady(audioRef.current, playRequestId)
-                      .then(() => {
-                        if (playRequestIdRef.current === playRequestId && stateRef.current.isPlaying && audioRef.current) {
-                          syncPlaybackToAudioClock(audioRef.current, offsetInSeconds, offsetInSeconds);
-                        }
-                      });
-                  }
-                })
-                .catch(() => {});
-            }
-          }, audioDelaySeconds * 1000);
-        } else {
-          await seekAudioToTime(
-            audioRef.current,
-            getMediaTimeFromPlaybackTime(playbackStartTime, offsetInSeconds, audioTimingCorrectionRef.current),
-          );
-          if (playRequestIdRef.current !== playRequestId) {
-            return;
-          }
-          await audioRef.current.play().catch(() => {});
-          if (playRequestIdRef.current !== playRequestId) {
-            return;
-          }
-          await waitForAudioPlaybackReady(audioRef.current, playRequestId);
-          if (playRequestIdRef.current !== playRequestId) {
-            return;
-          }
-          syncPlaybackToAudioClock(audioRef.current, offsetInSeconds, playbackStartTime);
-        }
-      } else {
-        // Advance music: Start music early
-        await seekAudioToTime(
-          audioRef.current,
-          getMediaTimeFromPlaybackTime(playbackStartTime, offsetInSeconds, audioTimingCorrectionRef.current),
-        );
-        if (playRequestIdRef.current !== playRequestId) {
-          return;
-        }
-        await audioRef.current.play().catch(() => {});
-        if (playRequestIdRef.current !== playRequestId) {
-          return;
-        }
-        await waitForAudioPlaybackReady(audioRef.current, playRequestId);
-        if (playRequestIdRef.current !== playRequestId) {
-          return;
-        }
-        syncPlaybackToAudioClock(audioRef.current, offsetInSeconds, playbackStartTime);
-      }
-      if (playRequestIdRef.current !== playRequestId) {
-        return;
-      }
-      if (!audioRef.current.paused && !audioRef.current.seeking) {
-        syncPlaybackToAudioClock(audioRef.current, offsetInSeconds, playbackStartTime);
-      }
     }
-  }, [cancelEditorUpdate, effectiveGridZoom, formatTimelineMeasureProgress, prepareHitSounds, projectData, offset, resetPreviewJudgementState, setupMusicGain, isPreviewMode]);
+  }, [cancelEditorUpdate, effectiveGridZoom, formatTimelineMeasureProgress, playbackAudioUrl, prepareHitSounds, projectData, isPreviewMode]);
 
   const restoreOperationSnapshot = useCallback((snapshot: OperationHistorySnapshot) => {
     if (stateRef.current.isPlaying) {
-      playRequestIdRef.current += 1;
       stopHitsounds();
-      audioRef.current?.pause();
-      clearPlayTimeout();
+      stateRef.current.currentTime = songClockRef.current?.pause() ?? stateRef.current.currentTime;
 
       cancelEditorUpdate();
 
@@ -4049,7 +2422,9 @@ export default function Editor({
     };
   }, [canUseTutorialOperation, getNoteHistoryDetail, getTimeFromTimepos, getTimeposFromTime, handleCopySelectedNotes, handleDeleteSelectedNotes, isPreviewMode, recordOperation, redoLastOperation, selectAdjacentNoteType, timedBpmChanges, togglePlay, togglePreviewMode, undoLastOperation]);
 
-  const drawGrid = useCallback(() => {
+  const drawGrid = useCallback((committedPlaybackTime?: number) => {
+    // Preview Mode is drawn by the 3D viewer overlay; the editor canvas underneath stays idle.
+    if (isPreviewMode) return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
@@ -4157,190 +2532,25 @@ export default function Editor({
       centerX: number,
       centerY: number,
       letter: string,
-      scale = 1,
     ) => {
       ctx.fillStyle = letter === '?' ? '#000000' : '#ffffff';
-      ctx.font = `bold ${12 * scale}px Inter, sans-serif`;
+      ctx.font = 'bold 12px Inter, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(letter, centerX, centerY);
     };
 
-    const isLoadedPreviewSprite = (image: HTMLImageElement | undefined) => (
-      image !== undefined
-      && decodedPreviewSpritesRef.current.has(image)
-      && image.complete
-      && image.naturalWidth > 0
-      && image.naturalHeight > 0
-    );
-    const getPreviewSpriteSource = (image: HTMLImageElement) => (
-      previewSpriteBitmapsRef.current.get(image) ?? image
-    );
-
-    const getCachedPreviewNoteSprite = (
-      noteType: number,
-      noteTexture: HTMLImageElement,
-      textureWidth: number,
-      textureHeight: number,
-    ) => {
-      const bucketedWidth = Math.max(
-        1,
-        Math.round(textureWidth / PREVIEW_NOTE_TEXTURE_WIDTH_BUCKET_SIZE) * PREVIEW_NOTE_TEXTURE_WIDTH_BUCKET_SIZE,
-      );
-      const noteTextureSource = getPreviewSpriteSource(noteTexture);
-      const dprBucket = Math.max(1, Math.round(dpr * 100) / 100);
-      const cacheKey = `${noteType}:${bucketedWidth}:${dprBucket}`;
-      const cachedSprite = previewNoteSpriteCanvasCacheRef.current.get(cacheKey);
-      if (cachedSprite) {
-        return cachedSprite;
-      }
-
-      const sourceCapWidth = Math.min(
-        PREVIEW_NOTE_TEXTURE_EDGE_CAP_WIDTH,
-        noteTexture.naturalWidth / 2,
-      );
-      const destinationCapWidth = Math.min(
-        sourceCapWidth * PREVIEW_NOTE_TEXTURE_EDGE_CAP_SCALE,
-        bucketedWidth / 2,
-      );
-      const sourceCenterWidth = noteTexture.naturalWidth - sourceCapWidth * 2;
-      const destinationCenterWidth = bucketedWidth - destinationCapWidth * 2;
-      const sourceSectionOverlap = Math.max(0, Math.min(
-        PREVIEW_NOTE_TEXTURE_SECTION_OVERLAP,
-        sourceCapWidth,
-        sourceCenterWidth / 2,
-      ));
-      const destinationSectionOverlap = Math.max(0, Math.min(
-        PREVIEW_NOTE_TEXTURE_SECTION_OVERLAP,
-        destinationCapWidth,
-        destinationCenterWidth / 2,
-      ));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.ceil(bucketedWidth * dprBucket));
-      canvas.height = Math.max(1, Math.ceil(textureHeight * dprBucket));
-
-      const spriteCtx = canvas.getContext('2d');
-      if (!spriteCtx) {
-        return null;
-      }
-
-      spriteCtx.setTransform(dprBucket, 0, 0, dprBucket, 0, 0);
-      spriteCtx.clearRect(0, 0, bucketedWidth, textureHeight);
-
-      if (sourceCenterWidth <= 0 || destinationCenterWidth <= 0) {
-        spriteCtx.drawImage(noteTextureSource, 0, 0, bucketedWidth, textureHeight);
-      } else {
-        spriteCtx.drawImage(
-          noteTextureSource,
-          0,
-          0,
-          sourceCapWidth,
-          noteTexture.naturalHeight,
-          0,
-          0,
-          destinationCapWidth,
-          textureHeight,
-        );
-        spriteCtx.drawImage(
-          noteTextureSource,
-          sourceCapWidth - sourceSectionOverlap,
-          0,
-          sourceCenterWidth + sourceSectionOverlap * 2,
-          noteTexture.naturalHeight,
-          destinationCapWidth - destinationSectionOverlap,
-          0,
-          destinationCenterWidth + destinationSectionOverlap * 2,
-          textureHeight,
-        );
-        spriteCtx.drawImage(
-          noteTextureSource,
-          noteTexture.naturalWidth - sourceCapWidth,
-          0,
-          sourceCapWidth,
-          noteTexture.naturalHeight,
-          destinationCapWidth + destinationCenterWidth,
-          0,
-          destinationCapWidth,
-          textureHeight,
-        );
-      }
-
-      const nextCachedSprite = {
-        canvas,
-        width: bucketedWidth,
-        height: textureHeight,
-      };
-
-      const cache = previewNoteSpriteCanvasCacheRef.current;
-      if (cache.size >= PREVIEW_NOTE_TEXTURE_CACHE_MAX_ENTRIES) {
-        cache.clear();
-      }
-      cache.set(cacheKey, nextCachedSprite);
-
-      return nextCachedSprite;
-    };
-
-    const drawPreviewNoteSprite = (
-      noteType: number,
-      centerX: number,
-      centerY: number,
-      textureWidth: number,
-      cacheTextureWidth = textureWidth,
-    ) => {
-      if (PREVIEW_NOTE_TEXTURE_OMITTED_TYPES.has(noteType)) {
-        return null;
-      }
-
-      const noteTexture = previewNoteTexturesRef.current.get(noteType);
-      if (!isLoadedPreviewSprite(noteTexture)) {
-        return null;
-      }
-
-      const textureHeight = noteTexture.naturalHeight * PREVIEW_NOTE_TEXTURE_HEIGHT_SCALE;
-      const textureX = centerX - textureWidth / 2;
-      const textureY = centerY - textureHeight / 2;
-
-      const cachedSprite = getCachedPreviewNoteSprite(noteType, noteTexture, cacheTextureWidth, textureHeight);
-      if (!cachedSprite) {
-        return null;
-      }
-      ctx.drawImage(cachedSprite.canvas, textureX, textureY, textureWidth, textureHeight);
-
-      return {
-        x: textureX,
-        y: textureY,
-        width: textureWidth,
-        height: textureHeight,
-      };
-    };
-
-    const drawPreviewArrowSprite = (
-      noteType: number,
-      centerX: number,
-      centerY: number,
-    ) => {
-      const arrowSprite = previewNoteArrowsRef.current.get(noteType);
-      if (!isLoadedPreviewSprite(arrowSprite)) {
-        return;
-      }
-
-      const arrowCenterY = centerY + PREVIEW_NOTE_ARROW_Y_OFFSET;
-      ctx.drawImage(
-        getPreviewSpriteSource(arrowSprite),
-        centerX - arrowSprite.naturalWidth / 2,
-        arrowCenterY - arrowSprite.naturalHeight / 2,
-      );
-    };
-
     if (!projectData) return;
 
     const sortedChanges = timedBpmChanges;
-    const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+    const offsetInSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
 
     let time = stateRef.current.currentTime;
-    
-    if (stateRef.current.isPlaying && audioRef.current) {
-      time = getPlaybackTimeFromClock(audioRef.current, offsetInSeconds);
+
+    if (stateRef.current.isPlaying) {
+      // update() has already read this frame's clock; reuse its value so the canvas, readouts and
+      // hitsounds all describe one chart time.
+      time = committedPlaybackTime ?? getPlaybackTimeFromClock();
       stateRef.current.currentTime = time;
     }
 
@@ -4348,209 +2558,42 @@ export default function Editor({
       timeDisplayRef.current.textContent = formatTimelineMeasureProgress(time);
     }
     updateProgressBarValue(time);
+    updateDevStats(time);
 
-    const isPreviewPlaybackCanvas = isPreviewMode;
-    const shouldUsePreviewSprites = isPreviewPlaybackCanvas && isPreviewSpritesEnabled;
-    const currentBeat = isPreviewPlaybackCanvas ? 0 : getBeatAtTime(time, sortedChanges);
+    const currentBeat = getBeatAtTime(time, sortedChanges);
     const hitLineY = height - 150;
-    const isPreview3DMode = isPreviewPlaybackCanvas && previewDisplayMode === '3d';
-    const shouldClipPreviewHoldConnectors = !isPreviewPlaybackCanvas || stateRef.current.isPlaying;
-    const activePreviewPlaybackSpeedDistanceIndex = isPreviewPlaybackCanvas
-      ? (
-          isPreviewPrecomputeEnabled
-            ? (
-                previewPlaybackSpeedDistanceIndexRef.current.length > 0
-                  ? previewPlaybackSpeedDistanceIndexRef.current
-                  : previewPlaybackSpeedDistanceIndex
-              )
-            : previewPlaybackSpeedDistanceIndex
-        )
-      : previewPlaybackSpeedDistanceIndex;
-    const currentPreviewTimepos = isPreviewPlaybackCanvas ? getTimeposFromTime(time) : 0;
-    const currentPreviewDistance = isPreviewPlaybackCanvas
-      ? getSpeedDistanceAtTimepos(time, activePreviewPlaybackSpeedDistanceIndex)
-      : 0;
-    const previewDistanceScale = 4 * pixelsPerBeat;
-    const previewCameraXOffset = isPreviewPlaybackCanvas && isPreviewCameraMovementEnabled
-      ? getPreviewCameraXPositionOffset(previewCameraMovementIntervals, time)
-      : 0;
-    const preview3DHorizonY = -height * PREVIEW_3D_HORIZON_VIEWPORT_MULTIPLIER;
-    const preview3DMaxTravel = Math.max(1, hitLineY - preview3DHorizonY);
-    const preview3DFocalDistance = preview3DMaxTravel / PREVIEW_3D_NEAR_SPEED_MULTIPLIER;
-    const projectPreviewY = (linearY: number) => {
-      if (!isPreview3DMode) {
-        return linearY;
-      }
-
-      const distanceFromJudgementLine = hitLineY - linearY;
-      if (distanceFromJudgementLine <= 0) {
-        return linearY;
-      }
-
-      const projectedDistance = (
-        preview3DMaxTravel
-        * distanceFromJudgementLine
-        / (distanceFromJudgementLine + preview3DFocalDistance)
-      );
-
-      return hitLineY - projectedDistance;
-    };
-    const previewVisibleMinVisualDistance = -(height - hitLineY + 40) / previewDistanceScale;
-    const previewVisibleMaxVisualDistance = (
-      isPreview3DMode
-        ? preview3DMaxTravel * PREVIEW_3D_FAR_DISTANCE_MULTIPLIER + 40
-        : hitLineY + 40
-    ) / previewDistanceScale;
-    const previewVisibleDistanceRadius = Math.max(
-      Math.abs(previewVisibleMinVisualDistance),
-      Math.abs(previewVisibleMaxVisualDistance),
-    ) / previewMinimumNoteSpeedMagnitude;
-    const previewVisibleMinDistance = currentPreviewDistance - previewVisibleDistanceRadius;
-    const previewVisibleMaxDistance = currentPreviewDistance + previewVisibleDistanceRadius;
-
-    const getPreviewYFromTimepos = (timepos: number) => projectPreviewY(
-      hitLineY - (getSpeedDistanceAtTimepos(getTimeFromTimepos(timepos), activePreviewPlaybackSpeedDistanceIndex) - currentPreviewDistance) * previewDistanceScale
-    );
 
     const getCanvasYFromBeat = (beat: number) => (
-      isPreviewPlaybackCanvas
-        ? getPreviewYFromTimepos(getTimeposFromTime(getTimeAtBeat(beat, sortedChanges)))
-        : hitLineY - (beat - currentBeat) * pixelsPerBeat
+      hitLineY - (beat - currentBeat) * pixelsPerBeat
     );
 
     const getCanvasYFromTime = (targetTime: number, fallbackBeat?: number) => (
-      isPreviewPlaybackCanvas
-        ? getPreviewYFromTimepos(getTimeposFromTime(targetTime))
-        : hitLineY - ((fallbackBeat ?? getBeatAtTime(targetTime, sortedChanges)) - currentBeat) * pixelsPerBeat
-    );
-
-    const getPreviewYFromNoteDistance = (
-      noteDistance: number,
-      noteTimepos: number,
-      notePlaybackTime: number,
-      noteSpeed: PreviewNoteSpeed,
-    ) => projectPreviewY(
-      hitLineY - getPreviewNoteVisualDistance(
-        noteDistance,
-        noteTimepos,
-        notePlaybackTime,
-        noteSpeed,
-        currentPreviewDistance,
-        currentPreviewTimepos,
-        getTimeFromTimepos,
-      ) * previewDistanceScale
+      hitLineY - ((fallbackBeat ?? getBeatAtTime(targetTime, sortedChanges)) - currentBeat) * pixelsPerBeat
     );
 
     const lanes = LANE_COUNT;
-    const baseLaneWidth = Math.min(60, width / (lanes + 2));
-    const baseGridWidth = lanes * baseLaneWidth;
-    const preview3DSideLineSlope = Math.tan((preview3DTiltDegrees * Math.PI) / 180);
-    const preview3DGridWidth = Math.min(
-      width * PREVIEW_3D_MAX_GRID_WIDTH_RATIO,
-      baseGridWidth + preview3DSideLineSlope * preview3DMaxTravel * 2,
-    );
-    const laneWidth = isPreview3DMode ? preview3DGridWidth / lanes : baseLaneWidth;
+    const laneWidth = Math.min(60, width / (lanes + 2));
     const gridWidth = lanes * laneWidth;
     const startX = (width - gridWidth) / 2;
     const xPositionWidth = laneWidth / 2;
-    const cameraOffsetX = -previewCameraXOffset * xPositionWidth;
-    const chartStartX = startX + cameraOffsetX;
-    const effectivePreview3DSideLineSlope = isPreview3DMode
-      ? Math.max(0, Math.min(preview3DSideLineSlope, (gridWidth - baseGridWidth) / (preview3DMaxTravel * 2)))
-      : 0;
-    const getPreviewLaneLeftX = (y: number) => (
-      isPreview3DMode ? chartStartX + (hitLineY - y) * effectivePreview3DSideLineSlope : chartStartX
+    const getNoteBodyInset = (notePixelWidth: number) => (
+      Math.min(2, Math.max(0, notePixelWidth / 2))
     );
-    const getPreviewLaneRightX = (y: number) => (
-      isPreview3DMode ? chartStartX + gridWidth - (hitLineY - y) * effectivePreview3DSideLineSlope : chartStartX + gridWidth
-    );
-    const getPreviewLaneWidthAtY = (y: number) => getPreviewLaneRightX(y) - getPreviewLaneLeftX(y);
-    const getProjectedXPositionWidth = (y: number) => (
-      isPreview3DMode ? getPreviewLaneWidthAtY(y) / X_POSITION_COUNT : xPositionWidth
-    );
-    const getProjectedScale = (y: number) => (
-      isPreview3DMode ? getProjectedXPositionWidth(y) / xPositionWidth : 1
-    );
-    const getProjectedXFromLane = (lane: number, y: number) => (
-      isPreview3DMode
-        ? getPreviewLaneLeftX(y) + lane * getProjectedXPositionWidth(y)
-        : chartStartX + lane * xPositionWidth
-    );
-    const getProjectedNoteWidth = (noteWidth: number, y: number) => (
-      noteWidth * getProjectedXPositionWidth(y)
-    );
-    const easePreviewAppearOut = (value: number) => 1 - ((1 - value) ** 3);
-    const easePreviewAppearIn = (value: number) => value ** 3;
-    const getPreview3DAppearModePosition = (
-      note: Note,
-      targetX: number,
-      targetY: number,
-      targetNotePixelWidth: number,
-      visualDistance: number,
-      linearY: number,
-    ) => {
-      if (note.appearMode === 'L' || note.appearMode === 'R') {
-        const linearProgress = Math.max(0, Math.min(1, 1 - Math.max(0, visualDistance) / APPEAR_MODE_ENTRY_DISTANCE));
-        const targetLaneLeftX = getPreviewLaneLeftX(targetY);
-        const targetLaneWidth = getPreviewLaneWidthAtY(targetY);
-        const startX = note.appearMode === 'L'
-          ? targetLaneLeftX - targetLaneWidth * APPEAR_MODE_SIDE_ENTRY_MULTIPLIER - targetNotePixelWidth
-          : targetLaneLeftX + targetLaneWidth * (1 + APPEAR_MODE_SIDE_ENTRY_MULTIPLIER);
-
-        return {
-          x: startX + (targetX - startX) * linearProgress,
-          y: targetY,
-          scale: 1,
-        };
-      }
-
-      if (note.appearMode === 'H') {
-        const linearProgress = Math.max(0, Math.min(1, 1 - Math.max(0, visualDistance) / APPEAR_MODE_ENTRY_DISTANCE));
-        const hProgress = linearProgress ** APPEAR_MODE_H_ENTRY_PROGRESS_EXPONENT;
-        const yProgress = easePreviewAppearOut(hProgress);
-        const scaleProgress = easePreviewAppearIn(hProgress);
-        const startY = projectPreviewY(linearY - APPEAR_MODE_H_FLY_DOWN_PIXELS);
-        const startX = getProjectedXFromLane(note.lane, startY);
-        const startNotePixelWidth = getProjectedNoteWidth(note.width, startY);
-        const targetCenterX = targetX + targetNotePixelWidth / 2;
-        const startCenterX = startX + startNotePixelWidth / 2;
-        const currentCenterX = startCenterX + (targetCenterX - startCenterX) * yProgress;
-        const startScale = targetNotePixelWidth > SNAP_EPSILON
-          ? (startNotePixelWidth * APPEAR_MODE_H_START_SCALE) / targetNotePixelWidth
-          : APPEAR_MODE_H_START_SCALE;
-        const scale = startScale + (1 - startScale) * scaleProgress;
-
-        return {
-          x: currentCenterX - targetNotePixelWidth / 2,
-          y: startY + (targetY - startY) * yProgress,
-          scale,
-        };
-      }
-
-      return { x: targetX, y: targetY, scale: 1 };
-    };
-    const getProjectedNoteBodyInset = (notePixelWidth: number, y: number) => (
-      Math.min(Math.max(0.5, 2 * getProjectedScale(y)), Math.max(0, notePixelWidth / 2))
-    );
-    const getProjectedNoteEdges = (note: Note, y: number) => {
-      const noteX = getProjectedXFromLane(note.lane, y);
-      const notePixelWidth = getProjectedNoteWidth(note.width, y);
-      const inset = getProjectedNoteBodyInset(notePixelWidth, y);
+    const getNoteEdges = (note: Note) => {
+      const noteX = startX + note.lane * xPositionWidth;
+      const notePixelWidth = note.width * xPositionWidth;
+      const inset = getNoteBodyInset(notePixelWidth);
 
       return {
         left: noteX + inset,
         right: noteX + Math.max(inset, notePixelWidth - inset),
       };
     };
-    const getProjectedEditorStyleConnectorEdges = (note: Note, y: number) => {
-      const noteX = getProjectedXFromLane(note.lane, y);
-      const notePixelWidth = getProjectedNoteWidth(note.width, y);
+    const getEditorStyleConnectorEdges = (note: Note) => {
+      const noteX = startX + note.lane * xPositionWidth;
+      const notePixelWidth = note.width * xPositionWidth;
       const inset = Math.min(
-        Math.max(
-          0,
-          getProjectedNoteBodyInset(notePixelWidth, y)
-            + EDITOR_STYLE_HOLD_CONNECTOR_EXTRA_INSET_PIXELS * getProjectedScale(y),
-        ),
+        Math.max(0, getNoteBodyInset(notePixelWidth) + EDITOR_STYLE_HOLD_CONNECTOR_EXTRA_INSET_PIXELS),
         Math.max(0, notePixelWidth / 2),
       );
 
@@ -4559,260 +2602,42 @@ export default function Editor({
         right: noteX + Math.max(inset, notePixelWidth - inset),
       };
     };
-    const getInterpolatedConnectorNote = (fromNote: Note, toNote: Note, progress: number): Note => ({
-      ...fromNote,
-      lane: fromNote.lane + (toNote.lane - fromNote.lane) * progress,
-      width: fromNote.width + (toNote.width - fromNote.width) * progress,
-    });
-    const getClippedPreviewConnector = (
-      fromNote: Note,
-      fromY: number,
-      toNote: Note,
-      toY: number,
-    ) => {
-      if (!isPreview3DMode) {
-        return {
-          fromNote,
-          fromY,
-          toNote,
-          toY,
-        };
-      }
-
-      const minY = -PREVIEW_3D_CONNECTOR_CLIP_PADDING;
-      const maxY = height + PREVIEW_3D_CONNECTOR_CLIP_PADDING;
-      const connectorMinY = Math.min(fromY, toY);
-      const connectorMaxY = Math.max(fromY, toY);
-
-      if (connectorMaxY < minY || connectorMinY > maxY) {
-        return null;
-      }
-
-      if (Math.abs(toY - fromY) <= SNAP_EPSILON) {
-        const clippedY = Math.min(maxY, Math.max(minY, fromY));
-        return {
-          fromNote,
-          fromY: clippedY,
-          toNote,
-          toY: clippedY,
-        };
-      }
-
-      let startProgress = 0;
-      let endProgress = 1;
-      const yAtProgress = (progress: number) => fromY + (toY - fromY) * progress;
-      const progressAtY = (targetY: number) => (targetY - fromY) / (toY - fromY);
-
-      if (fromY < toY) {
-        if (fromY < minY) {
-          startProgress = Math.max(startProgress, progressAtY(minY));
-        }
-        if (toY > maxY) {
-          endProgress = Math.min(endProgress, progressAtY(maxY));
-        }
-      } else {
-        if (fromY > maxY) {
-          startProgress = Math.max(startProgress, progressAtY(maxY));
-        }
-        if (toY < minY) {
-          endProgress = Math.min(endProgress, progressAtY(minY));
-        }
-      }
-
-      if (startProgress > endProgress) {
-        return null;
-      }
-
-      return {
-        fromNote: getInterpolatedConnectorNote(fromNote, toNote, startProgress),
-        fromY: yAtProgress(startProgress),
-        toNote: getInterpolatedConnectorNote(fromNote, toNote, endProgress),
-        toY: yAtProgress(endProgress),
-      };
-    };
-    const drawProjectedConnectorQuad = (
+    const drawHoldConnectorQuad = (
       connectorType: number,
-      fromNote: Note,
+      fromEdges: { left: number; right: number },
       fromY: number,
-      toNote: Note,
+      toEdges: { left: number; right: number },
       toY: number,
     ) => {
-      const drawVerticalOutlineFaces = (
-        fromEdges: { left: number; right: number },
-        fromEdgeY: number,
-        toEdges: { left: number; right: number },
-        toEdgeY: number,
-      ) => {
-        const outlineWidth = HOLD_CONNECTOR_VERTICAL_OUTLINE_WIDTH;
-        const outlineColor = getNativeHoldConnectorSpriteColors(connectorType).outline;
+      const outlineWidth = HOLD_CONNECTOR_VERTICAL_OUTLINE_WIDTH;
+      const outlineColor = getNativeHoldConnectorSpriteColors(connectorType).outline;
 
-        ctx.save();
-        ctx.globalAlpha *= HOLD_CONNECTOR_VERTICAL_OUTLINE_ALPHA;
-        ctx.fillStyle = outlineColor;
-        ctx.beginPath();
-        ctx.moveTo(fromEdges.left - outlineWidth, fromEdgeY);
-        ctx.lineTo(fromEdges.left, fromEdgeY);
-        ctx.lineTo(toEdges.left, toEdgeY);
-        ctx.lineTo(toEdges.left - outlineWidth, toEdgeY);
-        ctx.closePath();
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(fromEdges.right, fromEdgeY);
-        ctx.lineTo(fromEdges.right + outlineWidth, fromEdgeY);
-        ctx.lineTo(toEdges.right + outlineWidth, toEdgeY);
-        ctx.lineTo(toEdges.right, toEdgeY);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      };
+      ctx.save();
+      ctx.globalAlpha *= HOLD_CONNECTOR_VERTICAL_OUTLINE_ALPHA;
+      ctx.fillStyle = outlineColor;
+      ctx.beginPath();
+      ctx.moveTo(fromEdges.left - outlineWidth, fromY);
+      ctx.lineTo(fromEdges.left, fromY);
+      ctx.lineTo(toEdges.left, toY);
+      ctx.lineTo(toEdges.left - outlineWidth, toY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(fromEdges.right, fromY);
+      ctx.lineTo(fromEdges.right + outlineWidth, fromY);
+      ctx.lineTo(toEdges.right + outlineWidth, toY);
+      ctx.lineTo(toEdges.right, toY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
 
-      if (!isPreview3DMode) {
-        const fromEdges = getProjectedEditorStyleConnectorEdges(fromNote, fromY);
-        const toEdges = getProjectedEditorStyleConnectorEdges(toNote, toY);
-
-        drawVerticalOutlineFaces(fromEdges, fromY, toEdges, toY);
-        ctx.beginPath();
-        ctx.moveTo(fromEdges.left, fromY);
-        ctx.lineTo(fromEdges.right, fromY);
-        ctx.lineTo(toEdges.right, toY);
-        ctx.lineTo(toEdges.left, toY);
-        ctx.closePath();
-        ctx.fill();
-        return;
-      }
-
-      const segmentCount = Math.max(
-        1,
-        Math.ceil(Math.abs(toY - fromY) / PREVIEW_3D_CONNECTOR_MAX_SEGMENT_HEIGHT),
-      );
-
-      for (let segmentIndex = 0; segmentIndex < segmentCount; segmentIndex += 1) {
-        const startProgress = segmentIndex / segmentCount;
-        const endProgress = (segmentIndex + 1) / segmentCount;
-        const segmentFromNote = getInterpolatedConnectorNote(fromNote, toNote, startProgress);
-        const segmentToNote = getInterpolatedConnectorNote(fromNote, toNote, endProgress);
-        const segmentFromY = fromY + (toY - fromY) * startProgress;
-        const segmentToY = fromY + (toY - fromY) * endProgress;
-        const fromEdges = getProjectedEditorStyleConnectorEdges(segmentFromNote, segmentFromY);
-        const toEdges = getProjectedEditorStyleConnectorEdges(segmentToNote, segmentToY);
-
-        drawVerticalOutlineFaces(fromEdges, segmentFromY, toEdges, segmentToY);
-        ctx.beginPath();
-        ctx.moveTo(fromEdges.left, segmentFromY);
-        ctx.lineTo(fromEdges.right, segmentFromY);
-        ctx.lineTo(toEdges.right, segmentToY);
-        ctx.lineTo(toEdges.left, segmentToY);
-        ctx.closePath();
-        ctx.fill();
-      }
-    };
-    const hiddenPreviewNoteIds = isPreviewMode
-      ? hiddenPreviewNoteIdsRef.current
-      : null;
-    const isPreviewNoteHidden = (note: Note) => Boolean(
-      hiddenPreviewNoteIds?.has(note.id)
-      || (isPreviewPlaybackCanvas && note.time <= previewHiddenThroughTimeRef.current + SNAP_EPSILON)
-    );
-    const previewVisibleHoldConnectorSegments = isPreviewPlaybackCanvas
-      ? getPreviewConnectorSegmentsInDistanceRange(
-          previewHoldConnectorDrawSegments,
-          previewVisibleMinDistance,
-          previewVisibleMaxDistance,
-        )
-      : [];
-    const activePreviewCameraTiltIntervals = isPreviewPlaybackCanvas
-      ? (
-          isPreviewPrecomputeEnabled
-            ? (
-                previewCameraTiltIntervalsRef.current.length > 0
-                  ? previewCameraTiltIntervalsRef.current
-                  : previewCameraTiltIntervals
-              )
-            : previewCameraTiltIntervals
-        )
-      : [];
-    const previewCameraTiltState = isPreviewPlaybackCanvas && isPreviewCameraTiltEnabled
-      ? getPreviewCameraTiltState(activePreviewCameraTiltIntervals, time)
-      : { hasActiveTails: false, rotationRadians: 0, tiltDegrees: 0 };
-    const targetPreviewRotationRadians = previewCameraTiltState.rotationRadians;
-    const tiltNow = performance.now();
-    const previousTiltTimestamp = previewTiltTimestampRef.current || tiltNow;
-    const tiltElapsedMs = Math.max(0, tiltNow - previousTiltTimestamp);
-    const previewTiltEaseSpeed = previewCameraTiltState.hasActiveTails
-      ? PREVIEW_CONNECTOR_TILT_ACTIVE_EASE_SPEED
-      : PREVIEW_CONNECTOR_TILT_RETURN_EASE_SPEED;
-    const previewTiltEase = isPreviewPlaybackCanvas
-      ? getFrameRateStableEase(previewTiltEaseSpeed, tiltElapsedMs)
-      : 1;
-    previewCameraRotationRadiansRef.current += (
-      targetPreviewRotationRadians - previewCameraRotationRadiansRef.current
-    ) * previewTiltEase;
-    if (!isPreviewPlaybackCanvas || Math.abs(previewCameraRotationRadiansRef.current) < SNAP_EPSILON) {
-      previewCameraRotationRadiansRef.current = isPreviewPlaybackCanvas ? 0 : targetPreviewRotationRadians;
-    }
-    previewTiltTimestampRef.current = tiltNow;
-    const previewCameraRotationRadians = previewCameraRotationRadiansRef.current;
-    const preview3DCameraCenterX = chartStartX + gridWidth / 2;
-    const getPreview3DZoomHeightAtTime = (targetTime: number) => {
-      if (preview3DZoomHeightCurve.length === 0) {
-        return 0;
-      }
-
-      const clampedTime = Math.max(0, Math.min(targetTime, preview3DZoomHeightCurve.length - 1));
-      const previousSecond = Math.floor(clampedTime);
-      const nextSecond = Math.min(preview3DZoomHeightCurve.length - 1, previousSecond + 1);
-      const progress = clampedTime - previousSecond;
-
-      return preview3DZoomHeightCurve[previousSecond]
-        + (preview3DZoomHeightCurve[nextSecond] - preview3DZoomHeightCurve[previousSecond]) * progress;
-    };
-    let targetPreview3DCameraScale = 1;
-    let targetPreview3DCameraYOffset = 0;
-    if (isPreview3DMode && !hasPinkHoldCameraNotes) {
-      const preview3DZoomHeight = getPreview3DZoomHeightAtTime(time);
-      const targetPreview3DCameraZ = PREVIEW_3D_CAMERA_BASE_Z + PREVIEW_3D_CAMERA_Z_PER_HEIGHT * preview3DZoomHeight;
-
-      targetPreview3DCameraScale = Math.abs(PREVIEW_3D_CAMERA_BASE_Z) / Math.max(0.001, Math.abs(targetPreview3DCameraZ));
-      targetPreview3DCameraYOffset = PREVIEW_3D_CAMERA_Y_OFFSET_PER_HEIGHT * preview3DZoomHeight;
-    }
-    const previousPreview3DCameraTimestamp = preview3DCameraTimestampRef.current || tiltNow;
-    const preview3DCameraDeltaSeconds = Math.max(0, (tiltNow - previousPreview3DCameraTimestamp) / 1000);
-    const preview3DCameraEase = isPreview3DMode
-      ? Math.min(1, PREVIEW_3D_CAMERA_EASE_PER_SECOND * preview3DCameraDeltaSeconds)
-      : 1;
-
-    if (!isPreview3DMode) {
-      preview3DCameraScaleRef.current = 1;
-      preview3DCameraYOffsetRef.current = 0;
-    } else {
-      preview3DCameraScaleRef.current += (
-        targetPreview3DCameraScale - preview3DCameraScaleRef.current
-      ) * preview3DCameraEase;
-      preview3DCameraYOffsetRef.current += (
-        targetPreview3DCameraYOffset - preview3DCameraYOffsetRef.current
-      ) * preview3DCameraEase;
-    }
-    preview3DCameraTimestampRef.current = tiltNow;
-    const preview3DCameraScale = preview3DCameraScaleRef.current;
-    const preview3DCameraYOffset = preview3DCameraYOffsetRef.current;
-    const applyPreviewCameraTransform = () => {
-      if (
-        isPreview3DMode
-        && (
-          Math.abs(preview3DCameraScale - 1) > SNAP_EPSILON
-          || Math.abs(preview3DCameraYOffset) > SNAP_EPSILON
-        )
-      ) {
-        ctx.translate(preview3DCameraCenterX, hitLineY + preview3DCameraYOffset);
-        ctx.scale(preview3DCameraScale, preview3DCameraScale);
-        ctx.translate(-preview3DCameraCenterX, -hitLineY);
-      }
-      if (isPreviewPlaybackCanvas && Math.abs(previewCameraRotationRadians) > SNAP_EPSILON) {
-        const editorCanvasCenterX = chartStartX + gridWidth / 2;
-        ctx.translate(editorCanvasCenterX, height / 2);
-        ctx.rotate(previewCameraRotationRadians);
-        ctx.translate(-editorCanvasCenterX, -height / 2);
-      }
+      ctx.beginPath();
+      ctx.moveTo(fromEdges.left, fromY);
+      ctx.lineTo(fromEdges.right, fromY);
+      ctx.lineTo(toEdges.right, toY);
+      ctx.lineTo(toEdges.left, toY);
+      ctx.closePath();
+      ctx.fill();
     };
 
     const isTransformedPolygonVisible = (
@@ -4856,13 +2681,8 @@ export default function Editor({
     ], padding);
 
     ctx.save();
-    applyPreviewCameraTransform();
 
     const getVisibleLaneRange = () => {
-      if (isPreview3DMode) {
-        return { start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY };
-      }
-
       try {
         const inverseTransform = ctx.getTransform().inverse();
         const viewportCorners = [
@@ -4876,8 +2696,8 @@ export default function Editor({
         const lanePadding = 2;
 
         return {
-          start: (minX - chartStartX) / xPositionWidth - lanePadding,
-          end: (maxX - chartStartX) / xPositionWidth + lanePadding,
+          start: (minX - startX) / xPositionWidth - lanePadding,
+          end: (maxX - startX) / xPositionWidth + lanePadding,
         };
       } catch {
         return { start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY };
@@ -4887,33 +2707,10 @@ export default function Editor({
 
     // Draw background for the grid area
     ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
-    if (isPreview3DMode) {
-      ctx.beginPath();
-      ctx.moveTo(getPreviewLaneLeftX(0), 0);
-      ctx.lineTo(getPreviewLaneRightX(0), 0);
-      ctx.lineTo(getPreviewLaneRightX(height), height);
-      ctx.lineTo(getPreviewLaneLeftX(height), height);
-      ctx.closePath();
-      ctx.fill();
-    } else {
-      ctx.fillRect(isPreviewPlaybackCanvas ? chartStartX : startX, 0, gridWidth, height);
-    }
-
-    if (isPreviewMode) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(getPreviewLaneLeftX(0), 0);
-      ctx.lineTo(getPreviewLaneLeftX(height), height);
-      ctx.moveTo(getPreviewLaneRightX(0), 0);
-      ctx.lineTo(getPreviewLaneRightX(height), height);
-      ctx.stroke();
-      countRenderedObject();
-      countRenderedObject();
-    }
+    ctx.fillRect(startX, 0, gridWidth, height);
 
     // Draw x-position lanes when snap is enabled.
-    if (isXPositionGridEnabled && !isPreviewMode) {
+    if (isXPositionGridEnabled) {
       ctx.strokeStyle = '#333';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -4936,72 +2733,26 @@ export default function Editor({
     const visibleStartBeat = currentBeat - beatsVisibleBelow - noteVisibilityPaddingBeats;
     const visibleEndBeat = currentBeat + beatsVisibleAbove + noteVisibilityPaddingBeats;
     const pendingDragUpdate = pendingDragUpdateRef.current;
-    const pendingDragBeat = pendingDragUpdate && !isPreviewPlaybackCanvas
+    const pendingDragBeat = pendingDragUpdate
       ? getBeatAtTime(pendingDragUpdate.time, sortedChanges)
       : null;
-    const visiblePreviewDistanceNoteEntries = isPreviewPlaybackCanvas
-      ? [
-          ...getPreviewNoteEntriesInViewport(
-            previewSpatialDistanceEntries,
-            previewDistanceEntriesByLaneStart,
-            previewDistanceEntriesByLaneEnd,
-            previewVisibleMinDistance,
-            previewVisibleMaxDistance,
-            visibleLaneRange.start,
-            visibleLaneRange.end,
-          ),
-          ...getPreviewNoteEntriesInDistanceRange(
-            previewSideEntryDistanceEntries,
-            previewVisibleMinDistance,
-            previewVisibleMaxDistance,
-          ),
-        ].sort(comparePreviewNoteRenderEntries)
-      : [];
-    const visiblePreviewCurveNoteEntries = isPreviewPlaybackCanvas
-      ? (
-          previewCurveNoteRenderEntryBuckets.buckets
-            .get(Math.floor(currentPreviewTimepos / previewCurveNoteRenderEntryBuckets.bucketSize))
-            ?.filter((entry) => {
-              if (entry.noteSpeed.kind !== 'curve') {
-                return false;
-              }
-
-              const animationStartTimepos = entry.noteSpeed.keyframes[0]?.time;
-              return animationStartTimepos !== undefined
-                && currentPreviewTimepos >= animationStartTimepos - SNAP_EPSILON
-                && currentPreviewTimepos < entry.timepos - SNAP_EPSILON;
-            }) ?? []
-        )
-      : [];
-    const visibleNoteEntries = isPreviewPlaybackCanvas
-      ? (
-          visiblePreviewCurveNoteEntries.length > 0
-            ? [
-                ...visiblePreviewDistanceNoteEntries,
-                ...visiblePreviewCurveNoteEntries,
-              ].sort(comparePreviewNoteRenderEntries)
-            : visiblePreviewDistanceNoteEntries
-        )
-      : getNoteBeatEntriesInViewport(
-          noteRenderIndex.noteBeatEntries,
-          noteRenderIndex.noteBeatEntriesByLaneStart,
-          noteRenderIndex.noteBeatEntriesByLaneEnd,
-          visibleStartBeat,
-          visibleEndBeat,
-          visibleLaneRange.start,
-          visibleLaneRange.end,
-        );
-    const visibleHoldConnectorSegments = isPreviewPlaybackCanvas
-      ? previewVisibleHoldConnectorSegments
-      : getHoldConnectorSegmentsInRange(
-          noteRenderIndex.holdConnectorSegmentsByMinBeat,
-          noteRenderIndex.holdConnectorSegmentsByMaxBeat,
-          visibleStartBeat,
-          visibleEndBeat,
-        );
+    const visibleNoteEntries = getNoteBeatEntriesInViewport(
+      noteRenderIndex.noteBeatEntries,
+      noteRenderIndex.noteBeatEntriesByLaneStart,
+      noteRenderIndex.noteBeatEntriesByLaneEnd,
+      visibleStartBeat,
+      visibleEndBeat,
+      visibleLaneRange.start,
+      visibleLaneRange.end,
+    );
+    const visibleHoldConnectorSegments = getHoldConnectorSegmentsInRange(
+      noteRenderIndex.holdConnectorSegmentsByMinBeat,
+      noteRenderIndex.holdConnectorSegmentsByMaxBeat,
+      visibleStartBeat,
+      visibleEndBeat,
+    );
 
     if (
-      !isPreviewPlaybackCanvas &&
       pendingDragUpdate &&
       pendingDragBeat !== null &&
       pendingDragBeat >= visibleStartBeat &&
@@ -5016,54 +2767,47 @@ export default function Editor({
 
     const gridLines: Array<{
       beat: number;
-      timepos: number | null;
       isMeasureLine: boolean;
       measureNumber: number | null;
     }> = [];
 
-    if (!isPreviewPlaybackCanvas) {
-      let currentMeasureBeat = 0;
-      let measureCount = 0;
+    let currentMeasureBeat = 0;
+    let measureCount = 0;
 
-      while (currentMeasureBeat <= endBeat) {
-        const beatsPerMeasure = getBeatsPerMeasureAtBeat(currentMeasureBeat, sortedChanges);
-        const nextMeasureBeat = currentMeasureBeat + beatsPerMeasure;
+    while (currentMeasureBeat <= endBeat) {
+      const beatsPerMeasure = getBeatsPerMeasureAtBeat(currentMeasureBeat, sortedChanges);
+      const nextMeasureBeat = currentMeasureBeat + beatsPerMeasure;
 
-        if (currentMeasureBeat >= startBeat) {
+      if (currentMeasureBeat >= startBeat) {
+        gridLines.push({
+          beat: currentMeasureBeat,
+                    isMeasureLine: true,
+          measureNumber: measureCount,
+        });
+      }
+
+      if (effectiveGridZoom > 0) {
+        const step = beatsPerMeasure / effectiveGridZoom;
+
+        for (let division = 1; division < effectiveGridZoom; division += 1) {
+          const divisionBeat = currentMeasureBeat + division * step;
+          if (divisionBeat < startBeat || divisionBeat > endBeat) continue;
+
           gridLines.push({
-            beat: currentMeasureBeat,
-            timepos: null,
-            isMeasureLine: true,
-            measureNumber: measureCount,
+            beat: divisionBeat,
+                        isMeasureLine: false,
+            measureNumber: null,
           });
         }
-
-        if (effectiveGridZoom > 0) {
-          const step = beatsPerMeasure / effectiveGridZoom;
-
-          for (let division = 1; division < effectiveGridZoom; division += 1) {
-            const divisionBeat = currentMeasureBeat + division * step;
-            if (divisionBeat < startBeat || divisionBeat > endBeat) continue;
-
-            gridLines.push({
-              beat: divisionBeat,
-              timepos: null,
-              isMeasureLine: false,
-              measureNumber: null,
-            });
-          }
-        }
-
-        currentMeasureBeat = nextMeasureBeat;
-        measureCount++;
       }
+
+      currentMeasureBeat = nextMeasureBeat;
+      measureCount++;
     }
 
     for (const gridLine of gridLines) {
       if (gridLine.beat < 0) continue;
-      const y = gridLine.timepos === null
-        ? getCanvasYFromBeat(gridLine.beat)
-        : getPreviewYFromTimepos(gridLine.timepos);
+      const y = getCanvasYFromBeat(gridLine.beat);
 
       if (y < 0 || y > height) continue;
 
@@ -5081,7 +2825,7 @@ export default function Editor({
       ctx.stroke();
       countRenderedObject();
       
-      if (gridLine.isMeasureLine && !isPreviewMode) {
+      if (gridLine.isMeasureLine) {
         ctx.fillStyle = '#888';
         ctx.font = '12px Inter, sans-serif';
         ctx.textAlign = 'right';
@@ -5091,111 +2835,109 @@ export default function Editor({
       }
     }
 
-    if (!isPreviewMode) {
-      const indicatorX = startX + gridWidth + 10;
-      const indicatorLineHeight = 13;
-      const indicatorGroups = new Map<string, {
-        anchorY: number;
-        speedLabels: string[];
-        bpmLabels: string[];
-      }>();
+    const indicatorX = startX + gridWidth + 10;
+    const indicatorLineHeight = 13;
+    const indicatorGroups = new Map<string, {
+      anchorY: number;
+      speedLabels: string[];
+      bpmLabels: string[];
+    }>();
 
-      const getIndicatorGroup = (indicatorKey: string, anchorY: number) => {
-        const existingGroup = indicatorGroups.get(indicatorKey);
-        if (existingGroup) {
-          return existingGroup;
-        }
+    const getIndicatorGroup = (indicatorKey: string, anchorY: number) => {
+      const existingGroup = indicatorGroups.get(indicatorKey);
+      if (existingGroup) {
+        return existingGroup;
+      }
 
-        const nextGroup = {
-          anchorY,
-          speedLabels: [],
-          bpmLabels: [],
-        };
-        indicatorGroups.set(indicatorKey, nextGroup);
-        return nextGroup;
+      const nextGroup = {
+        anchorY,
+        speedLabels: [],
+        bpmLabels: [],
       };
+      indicatorGroups.set(indicatorKey, nextGroup);
+      return nextGroup;
+    };
 
-      // Queue BPM/Time Signature change indicators on the right side.
-      getBeatIndexedEntriesInRange(bpmIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: changeBeat, change, id }) => {
-        const y = hitLineY - (changeBeat - currentBeat) * pixelsPerBeat;
+    // Queue BPM/Time Signature change indicators on the right side.
+    getBeatIndexedEntriesInRange(bpmIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: changeBeat, change, id }) => {
+      const y = hitLineY - (changeBeat - currentBeat) * pixelsPerBeat;
 
-        if (y > 0 && y < height) {
-          const indicatorKey = getIndicatorKeyAtBeat(changeBeat);
-          const bpmLabel = isOfficialChartFormat
-            ? `BPM: ${change.bpm} [ID=${id}]`
-            : `BPM: ${change.bpm} | ${change.timeSignature} [ID=${id}]`;
-          getIndicatorGroup(indicatorKey, y).bpmLabels.push(bpmLabel);
-        }
+      if (y > 0 && y < height) {
+        const indicatorKey = getIndicatorKeyAtBeat(changeBeat);
+        const bpmLabel = isOfficialChartFormat
+          ? `BPM: ${change.bpm} [ID=${id}]`
+          : `BPM: ${change.bpm} | ${change.timeSignature} [ID=${id}]`;
+        getIndicatorGroup(indicatorKey, y).bpmLabels.push(bpmLabel);
+      }
+    });
+
+    // Queue speed change indicators above BPM changes at the same time position.
+    getBeatIndexedEntriesInRange(speedIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: scBeat, change: sc, id }) => {
+      const y = hitLineY - (scBeat - currentBeat) * pixelsPerBeat;
+
+      if (y > 0 && y < height) {
+        const indicatorKey = getIndicatorKeyAtBeat(scBeat);
+        getIndicatorGroup(indicatorKey, y).speedLabels.push(`SC: ${sc.speedChange}x [ID=${id}]`);
+      }
+    });
+
+    ctx.font = '10px Inter, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    const indicatorStacks = Array.from(indicatorGroups.values()).map(group => {
+      const labels = [
+        ...group.speedLabels.map(text => ({ text, color: '#06b6d4' })),
+        ...group.bpmLabels.map(text => ({ text, color: '#f59e0b' })),
+      ];
+
+      const stackHeight = labels.length * indicatorLineHeight;
+      const minTop = 2;
+      const maxTop = Math.max(minTop, height - stackHeight - 2);
+      const centeredTop = group.anchorY - stackHeight / 2;
+
+      return {
+        labels,
+        height: stackHeight,
+        top: areTimingChangeIndicatorsAdjusted
+          ? Math.min(Math.max(centeredTop, minTop), maxTop)
+          : centeredTop,
+      };
+    }).filter(stack => stack.labels.length > 0)
+      .sort((a, b) => a.top - b.top);
+
+    if (areTimingChangeIndicatorsAdjusted) {
+      const indicatorGap = 2;
+      const minIndicatorTop = 2;
+      const maxIndicatorBottom = height - 2;
+      let previousBottom = minIndicatorTop - indicatorGap;
+
+      indicatorStacks.forEach(stack => {
+        stack.top = Math.max(stack.top, previousBottom + indicatorGap);
+        previousBottom = stack.top + stack.height;
       });
 
-      // Queue speed change indicators above BPM changes at the same time position.
-      getBeatIndexedEntriesInRange(speedIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: scBeat, change: sc, id }) => {
-        const y = hitLineY - (scBeat - currentBeat) * pixelsPerBeat;
+      const overflow = previousBottom - maxIndicatorBottom;
+      if (overflow > 0) {
+        indicatorStacks.forEach(stack => {
+          stack.top -= overflow;
+        });
 
-        if (y > 0 && y < height) {
-          const indicatorKey = getIndicatorKeyAtBeat(scBeat);
-          getIndicatorGroup(indicatorKey, y).speedLabels.push(`SC: ${sc.speedChange}x [ID=${id}]`);
-        }
-      });
-
-      ctx.font = '10px Inter, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-
-      const indicatorStacks = Array.from(indicatorGroups.values()).map(group => {
-        const labels = [
-          ...group.speedLabels.map(text => ({ text, color: '#06b6d4' })),
-          ...group.bpmLabels.map(text => ({ text, color: '#f59e0b' })),
-        ];
-
-        const stackHeight = labels.length * indicatorLineHeight;
-        const minTop = 2;
-        const maxTop = Math.max(minTop, height - stackHeight - 2);
-        const centeredTop = group.anchorY - stackHeight / 2;
-
-        return {
-          labels,
-          height: stackHeight,
-          top: areTimingChangeIndicatorsAdjusted
-            ? Math.min(Math.max(centeredTop, minTop), maxTop)
-            : centeredTop,
-        };
-      }).filter(stack => stack.labels.length > 0)
-        .sort((a, b) => a.top - b.top);
-
-      if (areTimingChangeIndicatorsAdjusted) {
-        const indicatorGap = 2;
-        const minIndicatorTop = 2;
-        const maxIndicatorBottom = height - 2;
-        let previousBottom = minIndicatorTop - indicatorGap;
-
+        previousBottom = minIndicatorTop - indicatorGap;
         indicatorStacks.forEach(stack => {
           stack.top = Math.max(stack.top, previousBottom + indicatorGap);
           previousBottom = stack.top + stack.height;
         });
-
-        const overflow = previousBottom - maxIndicatorBottom;
-        if (overflow > 0) {
-          indicatorStacks.forEach(stack => {
-            stack.top -= overflow;
-          });
-
-          previousBottom = minIndicatorTop - indicatorGap;
-          indicatorStacks.forEach(stack => {
-            stack.top = Math.max(stack.top, previousBottom + indicatorGap);
-            previousBottom = stack.top + stack.height;
-          });
-        }
       }
-
-      indicatorStacks.forEach(stack => {
-        stack.labels.forEach((label, index) => {
-          ctx.fillStyle = label.color;
-          ctx.fillText(label.text, indicatorX, stack.top + index * indicatorLineHeight + indicatorLineHeight / 2);
-          countRenderedObject();
-        });
-      });
     }
+
+    indicatorStacks.forEach(stack => {
+      stack.labels.forEach((label, index) => {
+        ctx.fillStyle = label.color;
+        ctx.fillText(label.text, indicatorX, stack.top + index * indicatorLineHeight + indicatorLineHeight / 2);
+        countRenderedObject();
+      });
+    });
 
     const parsedPreviewStartId = curveStartIdInput.trim() === '' ? NaN : Number(curveStartIdInput);
     const parsedPreviewEndId = curveEndIdInput.trim() === '' ? NaN : Number(curveEndIdInput);
@@ -5209,8 +2951,7 @@ export default function Editor({
     const hasValidPreviewCurveDensity = Number.isInteger(previewCurveDensity) && previewCurveDensity > 0;
     const previewCurveEasingOption = CURVE_EASINGS_BY_ID.get(getCurveEasingId(curveEasingFamily, curveEasingType));
     const shouldDrawCurvePreview = Boolean(
-      !isPreviewMode
-      && activeLeftPanel === 'curveNotes'
+      activeLeftPanel === 'curveNotes'
       && curveStartIdInput.trim() !== ''
       && curveEndIdInput.trim() !== ''
       && AVAILABLE_NOTE_TYPES.includes(curveNoteType)
@@ -5252,23 +2993,6 @@ export default function Editor({
     }
 
     const drawHoldConnectorSegment = (segment: typeof visibleHoldConnectorSegments[number]) => {
-      if (isPreviewNoteHidden(segment.note)) {
-        return;
-      }
-      const previewSegment = segment as PreviewHoldConnectorSegment;
-      if (isPreviewPlaybackCanvas && previewSegment.noteSpeed.kind === 'curve') {
-        const animationStartTimepos = previewSegment.noteSpeed.keyframes[0]?.time;
-        if (
-          currentPreviewTimepos >= previewSegment.noteTimepos - SNAP_EPSILON
-          || (
-            animationStartTimepos !== undefined
-            && currentPreviewTimepos < animationStartTimepos - SNAP_EPSILON
-          )
-        ) {
-          return;
-        }
-      }
-
       const noteBeat = segment.note.id === pendingDragUpdate?.noteId && pendingDragBeat !== null
         ? pendingDragBeat
         : segment.noteBeat;
@@ -5282,98 +3006,35 @@ export default function Editor({
       const parentNote = segment.parentNote.id === pendingDragUpdate?.noteId
         ? { ...segment.parentNote, lane: pendingDragUpdate.lane, time: pendingDragUpdate.time }
         : segment.parentNote;
-      const noteY = isPreviewPlaybackCanvas
-        ? getPreviewYFromNoteDistance(
-            previewSegment.noteDistance,
-            previewSegment.noteTimepos,
-            previewSegment.notePlaybackTime,
-            previewSegment.noteSpeed,
-          )
-        : getCanvasYFromTime(note.time, noteBeat);
-      const parentY = isPreviewPlaybackCanvas
-        ? getPreviewYFromNoteDistance(
-            previewSegment.parentDistance,
-            previewSegment.parentTimepos,
-            previewSegment.parentPlaybackTime,
-            previewSegment.parentSpeed,
-          )
-        : getCanvasYFromTime(parentNote.time, parentBeat);
+      const noteY = getCanvasYFromTime(note.time, noteBeat);
+      const parentY = getCanvasYFromTime(parentNote.time, parentBeat);
+      const minSegmentBeat = Math.min(noteBeat, parentBeat);
+      const maxSegmentBeat = Math.max(noteBeat, parentBeat);
 
-      if (isPreviewPlaybackCanvas) {
-        if (Math.min(noteY, parentY) > height + 40 || Math.max(noteY, parentY) < -40) {
-          return;
-        }
-      } else {
-        const minSegmentBeat = Math.min(noteBeat, parentBeat);
-        const maxSegmentBeat = Math.max(noteBeat, parentBeat);
-        const editorSegment = segment as typeof noteRenderIndex.holdConnectorSegments[number];
-
-        if (!pendingDragUpdate && editorSegment.minBeat > visibleEndBeat) {
-          return;
-        }
-
-        if (maxSegmentBeat < visibleStartBeat || minSegmentBeat > visibleEndBeat) {
-          return;
-        }
-      }
-
-      const clippedConnector = getClippedPreviewConnector(parentNote, parentY, note, noteY);
-      if (!clippedConnector) {
+      if (!pendingDragUpdate && segment.minBeat > visibleEndBeat) {
         return;
       }
 
-      const connectorFromEdges = getProjectedEditorStyleConnectorEdges(
-        clippedConnector.fromNote,
-        clippedConnector.fromY,
-      );
-      const connectorToEdges = getProjectedEditorStyleConnectorEdges(
-        clippedConnector.toNote,
-        clippedConnector.toY,
-      );
+      if (maxSegmentBeat < visibleStartBeat || minSegmentBeat > visibleEndBeat) {
+        return;
+      }
+
+      const connectorFromEdges = getEditorStyleConnectorEdges(parentNote);
+      const connectorToEdges = getEditorStyleConnectorEdges(note);
       if (!isTransformedPolygonVisible([
-        { x: connectorFromEdges.left, y: clippedConnector.fromY },
-        { x: connectorFromEdges.right, y: clippedConnector.fromY },
-        { x: connectorToEdges.right, y: clippedConnector.toY },
-        { x: connectorToEdges.left, y: clippedConnector.toY },
+        { x: connectorFromEdges.left, y: parentY },
+        { x: connectorFromEdges.right, y: parentY },
+        { x: connectorToEdges.right, y: noteY },
+        { x: connectorToEdges.left, y: noteY },
       ])) {
         return;
-      }
-
-      const isPreviewConnectorBeingJudged = isPreviewPlaybackCanvas
-        && currentPreviewTimepos >= Math.min(previewSegment.parentTimepos, previewSegment.noteTimepos) - SNAP_EPSILON
-        && currentPreviewTimepos <= Math.max(previewSegment.parentTimepos, previewSegment.noteTimepos) + SNAP_EPSILON;
-      const shouldClipPreviewConnectorAtJudgementLine = shouldClipPreviewHoldConnectors
-        && isPreviewConnectorBeingJudged
-        && Math.max(clippedConnector.fromY, clippedConnector.toY) > hitLineY;
-      if (
-        shouldClipPreviewHoldConnectors
-        && isPreviewConnectorBeingJudged
-        && Math.min(clippedConnector.fromY, clippedConnector.toY) >= hitLineY
-      ) {
-        return;
-      }
-
-      if (shouldClipPreviewConnectorAtJudgementLine) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(-width, -height, width * 3, hitLineY + height);
-        ctx.clip();
       }
 
       ctx.fillStyle = getNativeHoldConnectorSpriteColors(note.type).body;
       const previousAlpha = ctx.globalAlpha;
       ctx.globalAlpha *= NATIVE_HOLD_CONNECTOR_ALPHA;
-      drawProjectedConnectorQuad(
-        note.type,
-        clippedConnector.fromNote,
-        clippedConnector.fromY,
-        clippedConnector.toNote,
-        clippedConnector.toY,
-      );
+      drawHoldConnectorQuad(note.type, connectorFromEdges, parentY, connectorToEdges, noteY);
       ctx.globalAlpha = previousAlpha;
-      if (shouldClipPreviewConnectorAtJudgementLine) {
-        ctx.restore();
-      }
       countRenderedObject();
     };
     // Draw hold connections before note bodies so linked notes render on top.
@@ -5393,8 +3054,8 @@ export default function Editor({
       curvePreviewNotes.forEach((previewNote) => {
         const noteY = hitLineY - (previewNote.beat - currentBeat) * pixelsPerBeat;
         const parentY = hitLineY - (parentBeat - currentBeat) * pixelsPerBeat;
-        const noteEdges = getProjectedNoteEdges(previewNote, noteY);
-        const parentEdges = getProjectedNoteEdges(parentNote, parentY);
+        const noteEdges = getNoteEdges(previewNote);
+        const parentEdges = getNoteEdges(parentNote);
 
         if (
           Math.max(previewNote.beat, parentBeat) >= visibleStartBeat
@@ -5418,8 +3079,8 @@ export default function Editor({
         const noteBeat = getBeatAtTime(previewEndNote!.time, sortedChanges);
         const noteY = hitLineY - (noteBeat - currentBeat) * pixelsPerBeat;
         const parentY = hitLineY - (parentBeat - currentBeat) * pixelsPerBeat;
-        const noteEdges = getProjectedNoteEdges(previewEndNote!, noteY);
-        const parentEdges = getProjectedNoteEdges(parentNote, parentY);
+        const noteEdges = getNoteEdges(previewEndNote!);
+        const parentEdges = getNoteEdges(parentNote);
 
         if (
           Math.max(noteBeat, parentBeat) >= visibleStartBeat
@@ -5439,279 +3100,121 @@ export default function Editor({
       ctx.restore();
     }
 
-    const shouldSortPreviewNotes = isPreviewPlaybackCanvas && (isPreview3DMode || isPreviewNoteAppearModeEnabled);
-    const orderedVisibleNoteEntries = isPreviewPlaybackCanvas
-      ? [...visibleNoteEntries].sort((a, b) => {
-          const damageSort = Number(PREVIEW_DAMAGE_NOTE_TYPES.has(b.note.type)) - Number(PREVIEW_DAMAGE_NOTE_TYPES.has(a.note.type));
-          if (damageSort !== 0) {
-            return damageSort;
-          }
-
-          if (!shouldSortPreviewNotes) {
-            return 0;
-          }
-
-          if (isPreview3DMode) {
-            const distanceSort = (b as PreviewNoteRenderEntry).distance - (a as PreviewNoteRenderEntry).distance;
-            if (Math.abs(distanceSort) > SNAP_EPSILON) {
-              return distanceSort;
-            }
-          }
-
-          if (!isPreviewNoteAppearModeEnabled) {
-            return 0;
-          }
-
-          const aIsH = a.note.appearMode === 'H';
-          const bIsH = b.note.appearMode === 'H';
-
-          if (aIsH !== bIsH) {
-            return aIsH ? 1 : -1;
-          }
-
-          if (aIsH && bIsH) {
-            return a.note.id - b.note.id;
-          }
-
-          return 0;
-        })
-      : visibleNoteEntries;
-
-    const previewArrowSpriteDraws: Array<{
-      noteId: number;
-      noteType: number;
-      centerX: number;
-      centerY: number;
-    }> = [];
-    const shouldDrawPreviewNoteAsHOverlay = (entry: typeof orderedVisibleNoteEntries[number]) => (
-      isPreviewPlaybackCanvas
-      && isPreviewNoteAppearModeEnabled
-      && entry.note.appearMode === 'H'
-    );
-    const hPreviewOverlayNoteEntries = orderedVisibleNoteEntries.filter(shouldDrawPreviewNoteAsHOverlay);
-
-    const drawVisibleNoteEntry = (
-      entry: typeof orderedVisibleNoteEntries[number],
-      arrowSpriteDraws: typeof previewArrowSpriteDraws,
-    ) => {
+    const drawVisibleNoteEntry = (entry: typeof visibleNoteEntries[number]) => {
       const { note, beat: noteBeat } = entry;
-      if (isPreviewNoteHidden(note)) {
-        return;
-      }
-
       const renderedNote = note.id === pendingDragUpdate?.noteId
         ? { ...note, lane: pendingDragUpdate.lane, time: pendingDragUpdate.time }
         : note;
-      if (isPreviewPlaybackCanvas && stateRef.current.isPlaying && renderedNote.time <= time + SNAP_EPSILON) {
-        previewHiddenThroughTimeRef.current = Math.max(previewHiddenThroughTimeRef.current, time);
-        return;
-      }
-
       const renderedNoteBeat = note.id === pendingDragUpdate?.noteId && pendingDragBeat !== null
         ? pendingDragBeat
         : noteBeat;
 
-      const previewEntry = entry as PreviewNoteRenderEntry;
-      const previewVisualDistance = isPreviewPlaybackCanvas
-        ? getPreviewNoteVisualDistance(
-            previewEntry.distance,
-            previewEntry.timepos,
-            previewEntry.playbackTime,
-            previewEntry.noteSpeed,
-            currentPreviewDistance,
-            currentPreviewTimepos,
-            getTimeFromTimepos,
-          )
-        : 0;
-      const previewLinearY = hitLineY - previewVisualDistance * previewDistanceScale;
-      const y = isPreviewPlaybackCanvas
-        ? projectPreviewY(previewLinearY)
-        : getCanvasYFromTime(renderedNote.time, renderedNoteBeat);
-
-      if (isPreviewPlaybackCanvas && previewEntry.noteSpeed.kind === 'curve') {
-        const animationStartTimepos = previewEntry.noteSpeed.keyframes[0]?.time;
-        if (
-          currentPreviewTimepos >= previewEntry.timepos - SNAP_EPSILON
-          || (
-            animationStartTimepos !== undefined
-            && currentPreviewTimepos < animationStartTimepos - SNAP_EPSILON
-          )
-        ) {
-          return;
-        }
-      }
-
-      if (isPreviewPlaybackCanvas && isPreviewNoteAppearModeEnabled && renderedNote.appearMode === 'P') {
-        if (previewVisualDistance > APPEAR_MODE_P_RENDER_DISTANCE) {
-          return;
-        }
-      }
-
-      if (!isPreviewPlaybackCanvas && (renderedNoteBeat < visibleStartBeat || renderedNoteBeat > visibleEndBeat)) {
+      if (renderedNoteBeat < visibleStartBeat || renderedNoteBeat > visibleEndBeat) {
         return;
       }
 
-      if (isPreviewPlaybackCanvas && PREVIEW_NOTE_TEXTURE_OMITTED_TYPES.has(renderedNote.type)) {
-        return;
-      }
-
-      const x = getProjectedXFromLane(renderedNote.lane, y);
-      const notePixelWidth = getProjectedNoteWidth(renderedNote.width, y);
-      const projectedScale = getProjectedScale(y);
-      const noteLaneLeftX = getPreviewLaneLeftX(y);
-      const noteLaneWidth = getPreviewLaneWidthAtY(y);
-      const appearedPosition = isPreviewPlaybackCanvas && isPreviewNoteAppearModeEnabled
-        ? (
-            isPreview3DMode
-              ? getPreview3DAppearModePosition(
-                  renderedNote,
-                  x,
-                  y,
-                  notePixelWidth,
-                  previewVisualDistance,
-                  previewLinearY,
-                )
-              : getPreviewAppearModePosition(
-                  renderedNote,
-                  x,
-                  y,
-                  notePixelWidth,
-                  previewVisualDistance,
-                  noteLaneLeftX,
-                  noteLaneWidth,
-                )
-          )
-        : { x, y, scale: 1 };
-      const appearedX = appearedPosition.x;
-      const appearedY = appearedPosition.y;
-      if (isPreviewPlaybackCanvas && (appearedY < -40 || appearedY > height + 40)) {
-        return;
-      }
-
-      const appearedScale = appearedPosition.scale;
-      const combinedScale = appearedScale * projectedScale;
-      const scaledNotePixelWidth = notePixelWidth * appearedScale;
+      const y = getCanvasYFromTime(renderedNote.time, renderedNoteBeat);
+      const x = startX + renderedNote.lane * xPositionWidth;
+      const notePixelWidth = renderedNote.width * xPositionWidth;
       const noteHeightScale = HOLD_CENTER_TYPE_SET.has(renderedNote.type)
         ? EDITOR_HOLD_CENTER_NOTE_HEIGHT_SCALE
         : 1;
-      const scaledNoteHeight = 20 * combinedScale * noteHeightScale;
-      const scaledX = appearedX + (notePixelWidth - scaledNotePixelWidth) / 2;
-      const noteCenterX = appearedX + notePixelWidth / 2;
-      const noteBodyInset = 2 * combinedScale;
-      const noteBodyWidth = Math.max(1, scaledNotePixelWidth - noteBodyInset * 2);
-      const noteBodyX = scaledX + noteBodyInset;
-      const markAvailableWidth = Math.max(1, scaledNotePixelWidth - 12 * combinedScale);
-      const shouldDrawTopIndicators = scaledNotePixelWidth > 0;
+      const noteHeight = 20 * noteHeightScale;
+      const noteCenterX = x + notePixelWidth / 2;
+      const noteBodyInset = 2;
+      const noteBodyWidth = Math.max(1, notePixelWidth - noteBodyInset * 2);
+      const noteBodyX = x + noteBodyInset;
+      const markAvailableWidth = Math.max(1, notePixelWidth - 12);
+      const shouldDrawTopIndicators = notePixelWidth > 0;
       if (!isTransformedRectVisible(
-        scaledX,
-        appearedY - scaledNoteHeight / 2,
-        scaledNotePixelWidth,
-        scaledNoteHeight,
+        x,
+        y - noteHeight / 2,
+        notePixelWidth,
+        noteHeight,
         16,
       )) {
         return;
       }
-      let noteSelectionBounds = {
-        x: scaledX,
-        y: appearedY - scaledNoteHeight / 2,
-        width: scaledNotePixelWidth,
-        height: scaledNoteHeight,
+      const noteSelectionBounds = {
+        x,
+        y: y - noteHeight / 2,
+        width: notePixelWidth,
+        height: noteHeight,
       };
-      const editorJudgementOverlayElapsed = isEditorJudgementGlowEnabled && !isPreviewPlaybackCanvas && stateRef.current.isPlaying
+      const editorJudgementOverlayElapsed = isEditorJudgementGlowEnabled && stateRef.current.isPlaying
         ? time - renderedNote.time
         : Number.POSITIVE_INFINITY;
       const editorJudgementOverlayAmount = editorJudgementOverlayElapsed >= 0
         && editorJudgementOverlayElapsed <= EDITOR_NOTE_JUDGEMENT_OVERLAY_DURATION_SECONDS
         ? 1 - editorJudgementOverlayElapsed / EDITOR_NOTE_JUDGEMENT_OVERLAY_DURATION_SECONDS
         : 0;
-        
-      const previewSpriteCacheWidth = isPreviewPlaybackCanvas
-        && isPreviewNoteAppearModeEnabled
-        && renderedNote.appearMode === 'H'
-        ? notePixelWidth
-        : scaledNotePixelWidth;
-      const previewSpriteBounds = shouldUsePreviewSprites
-        ? drawPreviewNoteSprite(renderedNote.type, noteCenterX, appearedY, scaledNotePixelWidth, previewSpriteCacheWidth)
-        : null;
 
-      if (previewSpriteBounds) {
-        noteSelectionBounds = previewSpriteBounds;
-        if (isLoadedPreviewSprite(previewNoteArrowsRef.current.get(renderedNote.type))) {
-          arrowSpriteDraws.push({
-            noteId: renderedNote.id,
-            noteType: renderedNote.type,
-            centerX: noteCenterX,
-            centerY: appearedY,
-          });
-        }
-      } else {
-        const noteTypeInfo = NOTE_TYPES[renderedNote.type] || UNKNOWN_NOTE_TYPE;
-        ctx.fillStyle = noteTypeInfo.color;
-        ctx.fillRect(noteBodyX, appearedY - scaledNoteHeight / 2, noteBodyWidth, scaledNoteHeight);
-          
+      const noteTypeInfo = NOTE_TYPES[renderedNote.type] || UNKNOWN_NOTE_TYPE;
+      ctx.fillStyle = noteTypeInfo.color;
+      ctx.fillRect(noteBodyX, y - noteHeight / 2, noteBodyWidth, noteHeight);
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(noteBodyX, y - noteHeight / 2, noteBodyWidth, noteHeight);
+
+      if (editorJudgementOverlayAmount > 0) {
+        ctx.save();
+        ctx.globalAlpha = EDITOR_NOTE_JUDGEMENT_OVERLAY_MAX_ALPHA * editorJudgementOverlayAmount;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(noteBodyX, y - noteHeight / 2, noteBodyWidth, noteHeight);
+        ctx.restore();
+      }
+
+      const numberedNoteLabel = getEditorNumberedNoteLabel(renderedNote.type);
+      if (shouldDrawTopIndicators && numberedNoteLabel) {
+        drawNoteLetter(noteCenterX, y, numberedNoteLabel);
+      }
+
+      if (shouldDrawTopIndicators && !numberedNoteLabel && (renderedNote.type === 1 || renderedNote.type === 2)) {
+        ctx.fillStyle = '#ffffff';
+        drawInvertedTriangle(noteCenterX, y, Math.min(markAvailableWidth, 12));
+      }
+
+      if (shouldDrawTopIndicators && renderedNote.type === 9) {
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2 * combinedScale;
-        ctx.strokeRect(noteBodyX, appearedY - scaledNoteHeight / 2, noteBodyWidth, scaledNoteHeight);
+        ctx.lineWidth = 2;
+        drawCircleMark(noteCenterX, y, Math.min(markAvailableWidth / 2, 6));
+      }
 
-        if (editorJudgementOverlayAmount > 0) {
-          ctx.save();
-          ctx.globalAlpha = EDITOR_NOTE_JUDGEMENT_OVERLAY_MAX_ALPHA * editorJudgementOverlayAmount;
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(noteBodyX, appearedY - scaledNoteHeight / 2, noteBodyWidth, scaledNoteHeight);
-          ctx.restore();
+      if (shouldDrawTopIndicators && HOLD_START_TYPE_SET.has(renderedNote.type)) {
+        drawNoteLetter(noteCenterX, y, 'S');
+      }
+
+      if (shouldDrawTopIndicators && HOLD_CENTER_TYPE_SET.has(renderedNote.type)) {
+        drawNoteLetter(noteCenterX, y, 'C');
+      }
+
+      if (shouldDrawTopIndicators && HOLD_END_TYPE_SET.has(renderedNote.type)) {
+        drawNoteLetter(noteCenterX, y, 'E');
+      }
+
+      if (shouldDrawTopIndicators && !(renderedNote.type in NOTE_TYPES)) {
+        drawNoteLetter(noteCenterX, y, '?');
+      }
+
+      if (shouldDrawTopIndicators && isArrowFlickType(renderedNote.type)) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+
+        if (renderedNote.type === 13) {
+          drawArrow(noteCenterX, y, 'left', 10);
         }
 
-        const numberedNoteLabel = getEditorNumberedNoteLabel(renderedNote.type);
-        if (shouldDrawTopIndicators && numberedNoteLabel) {
-          drawNoteLetter(noteCenterX, appearedY, numberedNoteLabel, combinedScale);
+        if (renderedNote.type === 14) {
+          drawArrow(noteCenterX, y, 'right', 10);
         }
 
-        if (shouldDrawTopIndicators && !numberedNoteLabel && (renderedNote.type === 1 || renderedNote.type === 2)) {
-          ctx.fillStyle = '#ffffff';
-          drawInvertedTriangle(noteCenterX, appearedY, Math.min(markAvailableWidth, 12 * combinedScale));
+        if (renderedNote.type === 15) {
+          drawArrow(noteCenterX, y, 'up', 10);
         }
 
-        if (shouldDrawTopIndicators && renderedNote.type === 9) {
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2 * combinedScale;
-          drawCircleMark(noteCenterX, appearedY, Math.min(markAvailableWidth / 2, 6 * combinedScale));
-        }
-
-        if (shouldDrawTopIndicators && HOLD_START_TYPE_SET.has(renderedNote.type)) {
-          drawNoteLetter(noteCenterX, appearedY, 'S', combinedScale);
-        }
-
-        if (shouldDrawTopIndicators && HOLD_CENTER_TYPE_SET.has(renderedNote.type)) {
-          drawNoteLetter(noteCenterX, appearedY, 'C', combinedScale);
-        }
-
-        if (shouldDrawTopIndicators && HOLD_END_TYPE_SET.has(renderedNote.type)) {
-          drawNoteLetter(noteCenterX, appearedY, 'E', combinedScale);
-        }
-
-        if (shouldDrawTopIndicators && !(renderedNote.type in NOTE_TYPES)) {
-          drawNoteLetter(noteCenterX, appearedY, '?', combinedScale);
-        }
-
-        if (shouldDrawTopIndicators && isArrowFlickType(renderedNote.type)) {
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2 * combinedScale;
-
-          if (renderedNote.type === 13) {
-            drawArrow(noteCenterX, appearedY, 'left', 10 * combinedScale);
-          }
-
-          if (renderedNote.type === 14) {
-            drawArrow(noteCenterX, appearedY, 'right', 10 * combinedScale);
-          }
-
-          if (renderedNote.type === 15) {
-            drawArrow(noteCenterX, appearedY, 'up', 10 * combinedScale);
-          }
-
-          if (renderedNote.type === 16) {
-            drawArrow(noteCenterX, appearedY, 'down', 10 * combinedScale);
-          }
+        if (renderedNote.type === 16) {
+          drawArrow(noteCenterX, y, 'down', 10);
         }
       }
 
@@ -5729,41 +3232,23 @@ export default function Editor({
         ctx.setLineDash([]);
       }
 
-      if (isPreviewMode) {
+      // Draw note ID
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '10px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      const groupedIdsLabel = noteRenderIndex.groupedIdLabelsByNoteId.get(renderedNote.id) ?? `${renderedNote.id}`;
+      if (groupedIdsLabel) {
+        ctx.fillText(groupedIdsLabel, noteCenterX, y + 12);
         countRenderedObject();
-      }
-
-      if (!isPreviewMode) {
-        // Draw note ID
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '10px Inter, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        const groupedIdsLabel = noteRenderIndex.groupedIdLabelsByNoteId.get(renderedNote.id) ?? `${renderedNote.id}`;
-        if (groupedIdsLabel) {
-          ctx.fillText(groupedIdsLabel, noteCenterX, appearedY + 12);
-          countRenderedObject();
-        }
       }
     };
 
-    // Draw non-H notes first. H appear-mode notes are rendered as a final overlay so they fly above sprites, arrows, and combo.
-    orderedVisibleNoteEntries.forEach((entry) => {
-      if (shouldDrawPreviewNoteAsHOverlay(entry)) {
-        return;
-      }
-
-      drawVisibleNoteEntry(entry, previewArrowSpriteDraws);
-    });
-
-    previewArrowSpriteDraws
-      .sort((a, b) => a.noteId - b.noteId)
-      .forEach(({ noteType, centerX, centerY }) => {
-        drawPreviewArrowSprite(noteType, centerX, centerY);
-      });
+    for (const entry of visibleNoteEntries) {
+      drawVisibleNoteEntry(entry);
+    }
 
     if (curvePreviewNotes.length > 0) {
-      const xPositionWidth = laneWidth / 2;
       const previewTypeInfo = NOTE_TYPES[curveNoteType] || UNKNOWN_NOTE_TYPE;
       const fillAlpha = 0.14;
       const outlineAlpha = 0.42;
@@ -5774,7 +3259,7 @@ export default function Editor({
         }
 
         const previewY = hitLineY - (previewNote.beat - currentBeat) * pixelsPerBeat;
-        const previewX = chartStartX + previewNote.lane * xPositionWidth;
+        const previewX = startX + previewNote.lane * xPositionWidth;
         const previewPixelWidth = xPositionWidth * previewNote.width;
         const previewCenterX = previewX + previewPixelWidth / 2;
         const previewNoteHeight = 20 * (
@@ -5943,7 +3428,6 @@ export default function Editor({
     };
 
     if (hoverPreview && !isCtrlHeld && !isShiftHeld) {
-      const xPositionWidth = laneWidth / 2;
       const copiedNotes = copiedNotesRef.current;
 
       if (copiedNotes.length > 0) {
@@ -5983,9 +3467,9 @@ export default function Editor({
 
           const noteWidthPx = xPositionWidth * note.width;
           const parentWidthPx = xPositionWidth * parentNote.width;
-          const noteLeftX = chartStartX + note.lane * xPositionWidth + 2;
+          const noteLeftX = startX + note.lane * xPositionWidth + 2;
           const noteRightX = noteLeftX + noteWidthPx - 4;
-          const parentLeftX = chartStartX + parentNote.lane * xPositionWidth + 2;
+          const parentLeftX = startX + parentNote.lane * xPositionWidth + 2;
           const parentRightX = parentLeftX + parentWidthPx - 4;
 
           ctx.fillStyle = getConnectorFill(note.type);
@@ -6006,7 +3490,7 @@ export default function Editor({
           }
 
           drawPreviewNote(
-            chartStartX + note.lane * xPositionWidth,
+            startX + note.lane * xPositionWidth,
             previewY,
             xPositionWidth * note.width,
             note.type,
@@ -6020,7 +3504,7 @@ export default function Editor({
 
         if (previewY > -50 && previewY < height + 50) {
           drawPreviewNote(
-            chartStartX + hoverPreview.lane * xPositionWidth,
+            startX + hoverPreview.lane * xPositionWidth,
             previewY,
             xPositionWidth * noteWidth,
             selectedNoteType,
@@ -6033,9 +3517,8 @@ export default function Editor({
 
     // Draw selection box
     if (selectionBox) {
-      const xPositionWidth = laneWidth / 2;
-      const startSelectionX = chartStartX + selectionBox.startXPosition * xPositionWidth;
-      const endSelectionX = chartStartX + selectionBox.endXPosition * xPositionWidth;
+      const startSelectionX = startX + selectionBox.startXPosition * xPositionWidth;
+      const endSelectionX = startX + selectionBox.endXPosition * xPositionWidth;
       const startSelectionY = hitLineY - (selectionBox.startBeat - currentBeat) * pixelsPerBeat;
       const endSelectionY = hitLineY - (selectionBox.endBeat - currentBeat) * pixelsPerBeat;
 
@@ -6052,235 +3535,9 @@ export default function Editor({
       countRenderedObject();
     }
 
-    const activePreviewHitFxEvents = isPreviewPlaybackCanvas && isPreviewHitFxEnabled && previewHitFxEventsRef.current.length > 0
-      ? previewHitFxEventsRef.current.filter((effect) => {
-          const elapsed = time - effect.time;
-          return elapsed >= 0 && elapsed <= PREVIEW_HIT_FX_DURATION_SECONDS;
-        })
-      : [];
-    if (previewHitFxEventsRef.current.length !== activePreviewHitFxEvents.length) {
-      previewHitFxEventsRef.current = activePreviewHitFxEvents;
-    }
-
-    const getCachedPreviewHitFxFrame = (
-      kind: 'circle' | 'slash',
-      notePixelWidth: number,
-      scale: number,
-      progress: number,
-      options: { color?: string; direction?: 'horizontal' | 'vertical' },
-    ) => {
-      const frameIndex = Math.max(
-        0,
-        Math.min(PREVIEW_HIT_FX_FRAME_COUNT - 1, Math.floor(progress * PREVIEW_HIT_FX_FRAME_COUNT)),
-      );
-      const frameProgress = frameIndex / Math.max(1, PREVIEW_HIT_FX_FRAME_COUNT - 1);
-      const dprBucket = Math.max(1, Math.round(dpr * 100) / 100);
-      const widthBucket = Math.max(1, Math.round(notePixelWidth));
-      const scaleBucket = Math.max(1, Math.round(scale * 100) / 100);
-      const color = options.color ?? PREVIEW_HIT_FX_GOLD;
-      const direction = options.direction ?? 'horizontal';
-      const cacheKey = [
-        kind,
-        color,
-        direction,
-        widthBucket,
-        scaleBucket,
-        dprBucket,
-        frameIndex,
-      ].join(':');
-      const cachedFrame = previewHitFxCanvasCacheRef.current.get(cacheKey);
-      if (cachedFrame) {
-        return cachedFrame;
-      }
-
-      const alpha = kind === 'circle'
-        ? (1 - frameProgress) ** 1.4
-        : (1 - frameProgress) ** 1.25;
-      const easeOut = 1 - ((1 - frameProgress) ** 3);
-      const lineWidth = kind === 'circle'
-        ? Math.max(1.5, 4.5 * scaleBucket * (1 - frameProgress))
-        : Math.max(2, 12 * scaleBucket * (1 - frameProgress));
-      const maxCircleRadius = Math.max(24 * scaleBucket, widthBucket * 0.55) * 1.28;
-      const radius = kind === 'circle'
-        ? maxCircleRadius * (0.32 + easeOut * 0.68)
-        : maxCircleRadius;
-      const slashLength = Math.max(82 * scaleBucket, widthBucket * 1.9) * (0.88 + easeOut * 0.34);
-      const halfLength = slashLength / 2;
-      const padding = kind === 'circle'
-        ? 24 * scaleBucket + lineWidth
-        : 28 * scaleBucket + lineWidth;
-      const logicalWidth = Math.ceil(kind === 'circle'
-        ? (radius + padding) * 2
-        : direction === 'horizontal'
-          ? (halfLength + padding) * 2
-          : (lineWidth + padding) * 2);
-      const logicalHeight = Math.ceil(kind === 'circle'
-        ? (radius + padding) * 2
-        : direction === 'horizontal'
-          ? (lineWidth + padding) * 2
-          : (halfLength + padding) * 2);
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.ceil(logicalWidth * dprBucket));
-      canvas.height = Math.max(1, Math.ceil(logicalHeight * dprBucket));
-
-      const hitFxCtx = canvas.getContext('2d');
-      if (!hitFxCtx) {
-        return null;
-      }
-
-      const centerX = logicalWidth / 2;
-      const centerY = logicalHeight / 2;
-      hitFxCtx.setTransform(dprBucket, 0, 0, dprBucket, 0, 0);
-      hitFxCtx.clearRect(0, 0, logicalWidth, logicalHeight);
-      hitFxCtx.globalCompositeOperation = 'lighter';
-
-      if (kind === 'circle') {
-        hitFxCtx.globalAlpha = alpha;
-        hitFxCtx.strokeStyle = color;
-        hitFxCtx.lineWidth = lineWidth;
-        hitFxCtx.shadowColor = color;
-        hitFxCtx.shadowBlur = 18 * scaleBucket * alpha;
-        hitFxCtx.beginPath();
-        hitFxCtx.arc(centerX, centerY, radius, 0, Math.PI * 2);
-        hitFxCtx.stroke();
-      } else {
-        const x1 = direction === 'horizontal' ? centerX - halfLength : centerX;
-        const y1 = direction === 'horizontal' ? centerY : centerY - halfLength;
-        const x2 = direction === 'horizontal' ? centerX + halfLength : centerX;
-        const y2 = direction === 'horizontal' ? centerY : centerY + halfLength;
-
-        hitFxCtx.lineCap = 'round';
-        hitFxCtx.globalAlpha = alpha;
-        hitFxCtx.strokeStyle = PREVIEW_HIT_FX_GOLD;
-        hitFxCtx.lineWidth = lineWidth;
-        hitFxCtx.shadowColor = PREVIEW_HIT_FX_GOLD;
-        hitFxCtx.shadowBlur = 24 * scaleBucket * alpha;
-        hitFxCtx.beginPath();
-        hitFxCtx.moveTo(x1, y1);
-        hitFxCtx.lineTo(x2, y2);
-        hitFxCtx.stroke();
-        hitFxCtx.globalAlpha = alpha * 0.78;
-        hitFxCtx.strokeStyle = PREVIEW_HIT_FX_WHITE;
-        hitFxCtx.lineWidth = Math.max(1.5, lineWidth * 0.28);
-        hitFxCtx.shadowBlur = 10 * scaleBucket * alpha;
-        hitFxCtx.beginPath();
-        hitFxCtx.moveTo(x1, y1);
-        hitFxCtx.lineTo(x2, y2);
-        hitFxCtx.stroke();
-      }
-
-      const nextCachedFrame = {
-        canvas,
-        width: logicalWidth,
-        height: logicalHeight,
-      };
-      const cache = previewHitFxCanvasCacheRef.current;
-      if (cache.size >= PREVIEW_HIT_FX_CACHE_MAX_ENTRIES) {
-        const oldestKey = cache.keys().next().value;
-        if (oldestKey !== undefined) {
-          cache.delete(oldestKey);
-        }
-      }
-      cache.set(cacheKey, nextCachedFrame);
-
-      return nextCachedFrame;
-    };
-
-    const drawCachedPreviewHitFxFrame = (
-      centerX: number,
-      centerY: number,
-      cachedFrame: PreviewCachedHitFxFrame | null,
-    ) => {
-      if (!cachedFrame) {
-        return false;
-      }
-
-      const x = centerX - cachedFrame.width / 2;
-      const y = centerY - cachedFrame.height / 2;
-
-      if (
-        x + cachedFrame.width < 0
-        || x > width
-        || y + cachedFrame.height < 0
-        || y > height
-      ) {
-        return false;
-      }
-
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.drawImage(cachedFrame.canvas, x, y, cachedFrame.width, cachedFrame.height);
-      ctx.restore();
-      return true;
-    };
-
-    const drawPreviewHitCircleFx = (
-      centerX: number,
-      centerY: number,
-      notePixelWidth: number,
-      scale: number,
-      progress: number,
-      color: string,
-    ) => {
-      return drawCachedPreviewHitFxFrame(
-        centerX,
-        centerY,
-        getCachedPreviewHitFxFrame('circle', notePixelWidth, scale, progress, { color }),
-      );
-    };
-
-    const drawPreviewHitSlashFx = (
-      centerX: number,
-      centerY: number,
-      notePixelWidth: number,
-      scale: number,
-      progress: number,
-      direction: 'horizontal' | 'vertical',
-    ) => {
-      return drawCachedPreviewHitFxFrame(
-        centerX,
-        centerY,
-        getCachedPreviewHitFxFrame('slash', notePixelWidth, scale, progress, { direction }),
-      );
-    };
-
-    activePreviewHitFxEvents.forEach((effect) => {
-      const progress = (time - effect.time) / PREVIEW_HIT_FX_DURATION_SECONDS;
-      const effectScale = getProjectedScale(hitLineY);
-      const effectPixelWidth = getProjectedNoteWidth(PREVIEW_HIT_FX_REFERENCE_WIDTH, hitLineY);
-      const notePixelWidth = getProjectedNoteWidth(effect.width, hitLineY);
-      const centerX = getProjectedXFromLane(effect.lane, hitLineY) + notePixelWidth / 2;
-      let didDrawEffect = false;
-
-      if (effect.type === 9 || effect.type === 13 || effect.type === 14) {
-        didDrawEffect = drawPreviewHitSlashFx(centerX, hitLineY, effectPixelWidth, effectScale, progress, 'horizontal');
-      } else if (effect.type === 15 || effect.type === 16) {
-        didDrawEffect = drawPreviewHitSlashFx(centerX, hitLineY, effectPixelWidth, effectScale, progress, 'vertical');
-      } else {
-        const color = effect.type === 1 || effect.type === 2 || effect.type === 25 || effect.type === 26 || effect.type === 27
-          ? PREVIEW_HIT_FX_GOLD
-          : PREVIEW_HIT_FX_WHITE;
-        didDrawEffect = drawPreviewHitCircleFx(centerX, hitLineY, effectPixelWidth, effectScale, progress, color);
-      }
-
-      if (didDrawEffect) {
-        countRenderedObject();
-      }
-    });
-
     // Draw hit line
-    const hitLineStartX = !isPreviewPlaybackCanvas && isOutOfBoundsPlacementEnabled
-      ? 0
-      : isPreview3DMode
-        ? getPreviewLaneLeftX(hitLineY)
-        : isPreviewPlaybackCanvas
-          ? chartStartX
-          : startX;
-    const hitLineEndX = !isPreviewPlaybackCanvas && isOutOfBoundsPlacementEnabled
-      ? width
-      : isPreview3DMode
-        ? getPreviewLaneRightX(hitLineY)
-        : (isPreviewPlaybackCanvas ? chartStartX : startX) + gridWidth;
+    const hitLineStartX = isOutOfBoundsPlacementEnabled ? 0 : startX;
+    const hitLineEndX = isOutOfBoundsPlacementEnabled ? width : startX + gridWidth;
 
     ctx.strokeStyle = '#fff';
     ctx.lineWidth = 3;
@@ -6296,48 +3553,13 @@ export default function Editor({
     countRenderedObject();
     ctx.restore();
 
-    if (isPreviewMode) {
-      const activePreviewComboTimes = isPreviewPrecomputeEnabled && previewComboTimesRef.current.length > 0
-        ? previewComboTimesRef.current
-        : previewComboTimes;
-      const previewCanvasCombo = getPreviewComboAtTime(activePreviewComboTimes, time);
-
-      ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.font = '700 32px Inter, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
-      ctx.shadowBlur = 8;
-      ctx.fillText(`${previewCanvasCombo}`, chartStartX + gridWidth / 2, 80);
-      ctx.restore();
-      countRenderedObject();
-    }
-
-    if (hPreviewOverlayNoteEntries.length > 0) {
-      const hPreviewArrowSpriteDraws: typeof previewArrowSpriteDraws = [];
-
-      ctx.save();
-      applyPreviewCameraTransform();
-      hPreviewOverlayNoteEntries.forEach((entry) => {
-        drawVisibleNoteEntry(entry, hPreviewArrowSpriteDraws);
-      });
-
-      hPreviewArrowSpriteDraws
-        .sort((a, b) => a.noteId - b.noteId)
-        .forEach(({ noteType, centerX, centerY }) => {
-          drawPreviewArrowSprite(noteType, centerX, centerY);
-        });
-      ctx.restore();
-    }
-
     renderedObjectsRef.current = objectCount;
 
     // Deliberately omits `notes` from deps: drawGrid only ever reads note data through
-    // `noteRenderIndex` (and the other derived preview arrays below), which already gets a new
-    // identity whenever `notes` changes. Including `notes` directly caused this callback (and the
-    // RAF-driven animation effect subscribed to it) to churn on every edit for no rendering benefit.
-  }, [activeLeftPanel, areTimingChangeIndicatorsAdjusted, bpmIndicatorEntries, copiedNotesPreviewVersion, curveDensityInput, curveEasingFamily, curveEasingType, curveEndIdInput, curveIdSelectTarget, curveNoteType, curveStartIdInput, effectiveGridZoom, formatTimelineMeasureProgress, getTimeFromTimepos, getTimeposFromTime, hasPinkHoldCameraNotes, pixelsPerBeat, projectData, isEditorJudgementGlowEnabled, isOfficialChartFormat, isOutOfBoundsPlacementEnabled, isPreviewMode, isPreviewCameraMovementEnabled, isPreviewCameraTiltEnabled, isPreviewHitFxEnabled, isPreviewNoteAppearModeEnabled, isPreviewPrecomputeEnabled, isPreviewSpritesEnabled, isXPositionGridEnabled, hoverPreview, isCtrlHeld, isShiftHeld, noteWidth, preview3DTiltDegrees, preview3DZoomHeightCurve, previewCameraMovementIntervals, previewCameraTiltIntervals, previewComboTimes, previewCurveNoteRenderEntryBuckets, previewDisplayMode, previewDistanceEntriesByLaneEnd, previewDistanceEntriesByLaneStart, previewDistanceIndexedNoteRenderEntries, previewHoldConnectorDrawSegments, previewMinimumNoteSpeedMagnitude, previewNoteRenderEntries, previewNoteSpriteLoadVersion, previewPlaybackSpeedDistanceIndex, previewSideEntryDistanceEntries, previewSpatialDistanceEntries, selectedNoteIdSet, selectedParentNoteIds, selectedNoteType, selectionBox, speedDistanceIndex, speedIndicatorEntries, timedBpmChanges, noteRenderIndex, offset]);
+    // `noteRenderIndex`, which already gets a new identity whenever `notes` changes. Including
+    // `notes` directly caused this callback (and the RAF-driven animation effect subscribed to it)
+    // to churn on every edit for no rendering benefit.
+  }, [activeLeftPanel, areTimingChangeIndicatorsAdjusted, bpmIndicatorEntries, copiedNotesPreviewVersion, curveDensityInput, curveEasingFamily, curveEasingType, curveEndIdInput, curveIdSelectTarget, curveNoteType, curveStartIdInput, effectiveGridZoom, formatTimelineMeasureProgress, getTimeFromTimepos, getTimeposFromTime, pixelsPerBeat, projectData, isEditorJudgementGlowEnabled, isOfficialChartFormat, isOutOfBoundsPlacementEnabled, isPreviewMode, isXPositionGridEnabled, hoverPreview, isCtrlHeld, isShiftHeld, noteWidth, selectedNoteIdSet, selectedParentNoteIds, selectedNoteType, selectionBox, speedIndicatorEntries, timedBpmChanges, noteRenderIndex, offset]);
 
   const shouldAnimateCanvas = isPlaying || isPausedTimelineRendering;
 
@@ -6386,10 +3608,14 @@ export default function Editor({
   }, [drawGrid, updateRenderedObjectsDisplay]);
 
   const update = useCallback((frameTime = performance.now()) => {
-    if (stateRef.current.isPlaying && audioRef.current) {
-      const offsetInSeconds = parseFloat(offset.toString()) / 1000;
+    // The frame's one and only clock commit. Everything below reads this value instead of the
+    // clock, so the hitsound scheduler and the canvas all agree.
+    let committedPlaybackTime: number | undefined;
+
+    if (stateRef.current.isPlaying) {
       const activePlaybackSpeed = stateRef.current.playbackSpeed;
-      const currentTime = getPlaybackTimeFromClock(audioRef.current, offsetInSeconds);
+      const currentTime = commitPlaybackClock();
+      committedPlaybackTime = currentTime;
       const now = frameTime;
       if (
         isCurrentTutorialObjective('playbackMeasure2Completed')
@@ -6406,55 +3632,12 @@ export default function Editor({
       }
 
       if (timelineDuration > 0 && currentTime >= timelineDuration) {
-        void loopPlaybackToBeginning();
+        loopPlaybackToBeginning();
         recordFpsSample(frameTime);
-        drawGrid();
+        drawGrid(currentTime);
         updateRenderedObjectsDisplay();
         scheduleEditorUpdate(update);
         return;
-      }
-
-      if (isPreviewMode) {
-        const previousJudgementTime = previewJudgementCursorTimeRef.current;
-
-        if (
-          currentTime + HIT_SOUND_JUMP_TOLERANCE_SECONDS < previousJudgementTime
-          || currentTime - previousJudgementTime > HIT_SOUND_JUMP_TOLERANCE_SECONDS
-        ) {
-          resetPreviewJudgementState(currentTime, currentTime > previousJudgementTime);
-        } else if (currentTime > previousJudgementTime) {
-          const firstJudgedIndex = findFirstPreviewJudgementNoteIndex(
-            previewJudgementNoteEntries,
-            previousJudgementTime + SNAP_EPSILON,
-          );
-          for (let noteIndex = firstJudgedIndex; noteIndex < previewJudgementNoteEntries.length; noteIndex += 1) {
-            const note = previewJudgementNoteEntries[noteIndex];
-            if (note.time > currentTime) {
-              break;
-            }
-
-            hiddenPreviewNoteIdsRef.current.add(note.id);
-            if (isPreviewHitFxEnabled) {
-              previewHitFxEventsRef.current.push({
-                id: `${note.id}-${note.time}-${currentTime}`,
-                noteId: note.id,
-                time: note.time,
-                type: note.type,
-                lane: note.lane,
-                width: note.width,
-              });
-            }
-          }
-          previewJudgementCursorTimeRef.current = currentTime;
-        }
-
-        if (previewHitFxEventsRef.current.length > 0) {
-          previewHitFxEventsRef.current = isPreviewHitFxEnabled
-            ? previewHitFxEventsRef.current.filter(effect => (
-                currentTime - effect.time <= PREVIEW_HIT_FX_DURATION_SECONDS
-              ))
-            : [];
-        }
       }
 
       scheduleHitSoundsThrough(currentTime, activePlaybackSpeed);
@@ -6468,8 +3651,19 @@ export default function Editor({
     }
 
     recordFpsSample(frameTime);
-    drawGrid();
-    updateRenderedObjectsDisplay();
+    if (isPreviewMode) {
+      // The 3D viewer draws Preview Mode; keep the clock, time readout and progress bar current.
+      if (committedPlaybackTime !== undefined) {
+        stateRef.current.currentTime = committedPlaybackTime;
+      }
+      if (timeDisplayRef.current) {
+        timeDisplayRef.current.textContent = formatTimelineMeasureProgress(stateRef.current.currentTime);
+      }
+      updateProgressBarValue(stateRef.current.currentTime);
+    } else {
+      drawGrid(committedPlaybackTime);
+      updateRenderedObjectsDisplay();
+    }
     if (stateRef.current.isPlaying) {
       scheduleEditorUpdate(update);
     } else if (isPausedTimelineRendering && performance.now() < pausedTimelineRenderUntilRef.current) {
@@ -6478,7 +3672,7 @@ export default function Editor({
       requestRef.current = undefined;
       requestSchedulerRef.current = undefined;
     }
-  }, [completeCurrentTutorialObjective, drawGrid, getTimeFromTimepos, isCurrentTutorialObjective, isPreviewHitFxEnabled, offset, recordFpsSample, scheduleHitSoundsThrough, isPausedTimelineRendering, isPreviewMode, previewJudgementNoteEntries, resetPreviewJudgementState, scheduleEditorUpdate, statisticsRefreshIntervalMs, timelineDuration, loopPlaybackToBeginning, updateRenderedObjectsDisplay]);
+  }, [completeCurrentTutorialObjective, drawGrid, formatTimelineMeasureProgress, getTimeFromTimepos, isCurrentTutorialObjective, offset, recordFpsSample, scheduleHitSoundsThrough, isPausedTimelineRendering, isPreviewMode, scheduleEditorUpdate, statisticsRefreshIntervalMs, timelineDuration, loopPlaybackToBeginning, updateRenderedObjectsDisplay]);
 
   useEffect(() => {
     if (!shouldAnimateCanvas) {
@@ -6504,20 +3698,12 @@ export default function Editor({
 
   useEffect(() => {
     const resyncVisiblePlayback = () => {
-      if (document.hidden || !stateRef.current.isPlaying || !audioRef.current) {
+      if (document.hidden || !stateRef.current.isPlaying) {
         return;
       }
 
-      const audio = audioRef.current;
-      const offsetInSeconds = parseFloat(offset.toString()) / 1000;
-      if (!audio.paused && !audio.seeking) {
-        syncPlaybackToAudioClock(audio, offsetInSeconds, stateRef.current.currentTime);
-      } else {
-        const now = performance.now();
-        stateRef.current.playbackStartTime = stateRef.current.currentTime;
-        stateRef.current.playbackStartPerformanceTime = now;
-        stateRef.current.playbackAudioClockReadyTime = now + AUDIO_CLOCK_HANDOFF_DELAY_MS;
-      }
+      // The song clock kept running while hidden; only the hitsound queue needs re-seating.
+      resetHitSoundScheduler(getPlaybackTimeFromClock(), true);
 
       fpsFrameCountRef.current = 0;
       fpsWindowStartRef.current = performance.now();
@@ -6533,88 +3719,7 @@ export default function Editor({
       document.removeEventListener('visibilitychange', resyncVisiblePlayback);
       window.removeEventListener('focus', resyncVisiblePlayback);
     };
-  }, [offset, scheduleEditorUpdate, update]);
-
-  // Validate sync for as long as playback runs, against the start of playback rather than against
-  // a single reading. Anchoring the clock to one instantaneous media position and then comparing
-  // that same position back against it can only ever catch rate drift, never a bad anchor, which
-  // is why sync held at the start and came apart after scrolling somewhere else. Two quantities
-  // are checked: how far the song has travelled since the anchor versus how far the chart has,
-  // and the absolute chart position the song maps to once the user-set offset is applied.
-  useEffect(() => {
-    if (!isPlaying) {
-      playbackSyncAnchorRef.current = null;
-      playbackSyncDriftSamplesRef.current = [];
-      return;
-    }
-
-    const offsetInSeconds = parseFloat(offset.toString()) / 1000;
-
-    const intervalId = window.setInterval(() => {
-      const audio = audioRef.current;
-      if (
-        !audio
-        || !stateRef.current.isPlaying
-        || stateRef.current.isPlaybackClockPending
-        || audio.paused
-        || audio.seeking
-        || audio.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
-      ) {
-        return;
-      }
-
-      const now = performance.now();
-      const chartTime = getScheduledPlaybackTime(now);
-
-      // During a positive-offset lead-in the media position is clamped at zero, so chart time
-      // cannot be recovered from the element and there is nothing meaningful to compare.
-      if (offsetInSeconds > 0 && chartTime < offsetInSeconds) {
-        return;
-      }
-
-      const anchor = playbackSyncAnchorRef.current;
-      if (!anchor || anchor.playbackSpeed !== stateRef.current.playbackSpeed) {
-        playbackSyncAnchorRef.current = {
-          chartTime,
-          mediaTime: audio.currentTime,
-          playbackSpeed: stateRef.current.playbackSpeed,
-        };
-        playbackSyncDriftSamplesRef.current = [];
-        return;
-      }
-
-      // Elapsed check: the song and the chart must cover the same ground over the same wall time.
-      const elapsedDrift = (audio.currentTime - anchor.mediaTime) - (chartTime - anchor.chartTime);
-      // Absolute check: where the song sits maps to a chart position through the offset, and that
-      // has to be where the hitsound scheduler thinks playback is.
-      const songChartTime = getSongPlaybackTime(audio, offsetInSeconds);
-      const absoluteDrift = songChartTime - chartTime;
-      const drift = Math.abs(absoluteDrift) > Math.abs(elapsedDrift) ? absoluteDrift : elapsedDrift;
-
-      if (Math.abs(drift) > AUDIO_CLOCK_SYNC_TOLERANCE_SECONDS) {
-        anchorPlaybackClock(songChartTime, now);
-        return;
-      }
-
-      const driftSamples = playbackSyncDriftSamplesRef.current;
-      driftSamples.push(drift);
-      if (driftSamples.length > PLAYBACK_SYNC_MONITOR_SAMPLES) {
-        driftSamples.shift();
-      }
-      if (driftSamples.length < PLAYBACK_SYNC_MONITOR_SAMPLES) {
-        return;
-      }
-
-      // Median over the window so element jitter cannot trigger a correction on its own.
-      const orderedDrifts = [...driftSamples].sort((a, b) => a - b);
-      const medianDrift = orderedDrifts[Math.floor(orderedDrifts.length / 2)];
-      if (Math.abs(medianDrift) > PLAYBACK_SYNC_MONITOR_TOLERANCE_SECONDS) {
-        anchorPlaybackClock(songChartTime, now);
-      }
-    }, PLAYBACK_SYNC_MONITOR_INTERVAL_MS);
-
-    return () => window.clearInterval(intervalId);
-  }, [isPlaying, offset]);
+  }, [scheduleEditorUpdate, update]);
 
   useEffect(() => {
     if (!isPlaying) {
@@ -6626,12 +3731,11 @@ export default function Editor({
     }
 
     hitSoundSchedulerIntervalRef.current = window.setInterval(() => {
-      if (!stateRef.current.isPlaying || !audioRef.current) {
+      if (!stateRef.current.isPlaying) {
         return;
       }
 
-      const offsetInSeconds = parseFloat(offset.toString()) / 1000;
-      const playbackTime = getPlaybackTimeFromClock(audioRef.current, offsetInSeconds);
+      const playbackTime = getPlaybackTimeFromClock();
       scheduleHitSoundsThrough(playbackTime, stateRef.current.playbackSpeed);
     }, 25);
 
@@ -6645,14 +3749,6 @@ export default function Editor({
 
   useEffect(() => {
     return () => {
-      if (pendingAudioSeekTimeoutRef.current !== undefined) {
-        window.clearTimeout(pendingAudioSeekTimeoutRef.current);
-        pendingAudioSeekTimeoutRef.current = undefined;
-      }
-      if (playbackSyncVerifyTimeoutRef.current !== undefined) {
-        window.clearTimeout(playbackSyncVerifyTimeoutRef.current);
-        playbackSyncVerifyTimeoutRef.current = undefined;
-      }
       if (pausedTimelineRenderTimeoutRef.current !== undefined) {
         window.clearTimeout(pausedTimelineRenderTimeoutRef.current);
         pausedTimelineRenderTimeoutRef.current = undefined;
@@ -7179,24 +4275,10 @@ export default function Editor({
       clampedTime = timelineDuration;
     }
 
-    resetPreviewJudgementState(clampedTime);
     setCurrentTime(clampedTime);
-    stateRef.current.currentTime = clampedTime;
-    stateRef.current.playbackStartTime = clampedTime;
-    stateRef.current.playbackStartPerformanceTime = performance.now();
-    stateRef.current.playbackAudioClockReadyTime = 0;
-    stateRef.current.isPlaybackClockPending = false;
-    // Drop hitsounds already queued on the audio context for the pre-scroll position, not just
-    // the scheduled-key bookkeeping, or they keep sounding against the new song position.
-    resetHitSoundScheduler(clampedTime, true);
-    if (audioRef.current) {
-      const offsetInSeconds = parseFloat(offset.toString()) / 1000;
-      queueAudioSeek(getMediaTimeFromPlaybackTime(
-        clampedTime,
-        offsetInSeconds,
-        audioTimingCorrectionRef.current,
-      ));
-    }
+    // Paused: this only stores the position, so a burst of wheel events costs nothing and
+    // the next play starts the song exactly here.
+    seekPlaybackTo(clampedTime);
     if (timeDisplayRef.current) {
       timeDisplayRef.current.textContent = formatTimelineMeasureProgress(clampedTime);
     }
@@ -7852,13 +4934,11 @@ export default function Editor({
     getTimeposFromTime,
     liveStatsTime,
     notes,
-    precomputedIndex: isPreviewMode
-      ? (previewChartStatisticsIndexRef.current ?? previewChartStatisticsFallbackIndex)
-      : editorChartStatisticsIndex,
+    precomputedIndex: editorChartStatisticsIndex,
     shouldShowChartStatistics,
-    speedChanges: isPreviewMode ? previewSpeedChanges : speedChanges,
+    speedChanges,
     timedBpmChanges,
-  }), [editorChartStatisticsIndex, getTimeFromTimepos, getTimeposFromTime, isPreviewMode, liveStatsTime, notes, previewChartStatisticsFallbackIndex, previewSpeedChanges, shouldShowChartStatistics, speedChanges, timedBpmChanges]);
+  }), [editorChartStatisticsIndex, getTimeFromTimepos, getTimeposFromTime, liveStatsTime, notes, shouldShowChartStatistics, speedChanges, timedBpmChanges]);
   const {
     currentEditorBpm,
     currentEditorSpeed,
@@ -9188,21 +6268,7 @@ export default function Editor({
     }
 
     setCurrentTime(clampedTime);
-    stateRef.current.currentTime = clampedTime;
-    stateRef.current.playbackStartTime = clampedTime;
-    stateRef.current.playbackStartPerformanceTime = performance.now();
-    stateRef.current.playbackAudioClockReadyTime = 0;
-    stateRef.current.isPlaybackClockPending = false;
-    resetHitSoundScheduler(clampedTime, true);
-
-    if (audioRef.current) {
-      const offsetInSeconds = parseFloat(offset.toString()) / 1000;
-      queueAudioSeek(getMediaTimeFromPlaybackTime(
-        clampedTime,
-        offsetInSeconds,
-        audioTimingCorrectionRef.current,
-      ));
-    }
+    seekPlaybackTo(clampedTime);
 
     if (timeDisplayRef.current) {
       timeDisplayRef.current.textContent = formatTimelineMeasureProgress(clampedTime);
@@ -9334,7 +6400,44 @@ export default function Editor({
     visibleOperationHistory,
     undoneOperationIds,
   };
+  // Preview Mode (DR3Viewer Web): fed the same chart text the export writes, driven by the editor clock.
+  const viewer3DChartRevision = useMemo(() => ({}), [notes, bpmChanges, speedChanges, offset]);
+  const viewer3DChartMeta = useMemo(() => ({
+    title: projectData?.songName ?? '',
+    artist: projectData?.songArtist ?? '',
+    tier: Number.parseInt(projectData?.difficulty ?? '', 10) || 0,
+  }), [projectData?.difficulty, projectData?.songArtist, projectData?.songName]);
+  const getViewer3DChartText = useCallback(() => buildLevelText({
+    projectData,
+    notes,
+    bpmChanges,
+    speedChanges,
+    offset,
+  }), [bpmChanges, notes, offset, projectData, speedChanges]);
+  // Viewer song ms = editor playback time minus the chart's own #OFFSET (which the viewer re-applies).
+  // Reads the shared SongClock directly while playing, so the 3D view and the music share one timebase.
+  const getViewer3DSongMs = useCallback(() => {
+    const clock = songClockRef.current;
+    const playbackTime = stateRef.current.isPlaying && clock
+      ? clock.getTime()
+      : stateRef.current.currentTime;
+    return (playbackTime - getOffsetInSeconds(stateRef.current.offset)) * 1000;
+  }, []);
+  const isViewer3DPlaying = useCallback(() => stateRef.current.isPlaying, []);
+  const viewer3DStageProps = {
+    isActive: isPreviewMode && !!projectData,
+    getSongMs: getViewer3DSongMs,
+    isPlaying: isViewer3DPlaying,
+    getChartText: getViewer3DChartText,
+    chartRevision: viewer3DChartRevision,
+    chartMeta: viewer3DChartMeta,
+    settings: viewer3DSettings,
+    audioBuffer: songBuffer,
+    bufferOffsetMs: 0,
+  };
+
   const canvasStageProps = {
+    viewer3DStageProps,
     containerRef,
     handleWheel,
     projectData,
@@ -9352,7 +6455,6 @@ export default function Editor({
     timeDisplayRef,
     progressBarRef,
     isDraggingProgress,
-    audioRef,
     isPreviewMode,
     handleCanvasMouseDown,
     handleCanvasMouseMove,
@@ -9407,7 +6509,6 @@ export default function Editor({
     isAnimationDisabled,
     playbackAudioUrl,
     chartOffset: offset,
-    audioTimingCorrection,
     musicVolume,
     tapSoundVolume,
     getTimeFromTimepos,
@@ -9450,8 +6551,6 @@ export default function Editor({
         setIsAudioOffsetNoticeOpen={setIsAudioOffsetNoticeOpen}
         projectData={projectData}
         playbackAudioUrl={playbackAudioUrl}
-        audioRef={audioRef}
-        onAudioLoadedMetadata={handleAudioLoadedMetadata}
         stateRef={stateRef}
         isExitWarningOpen={isExitWarningOpen}
         isSettingsOpen={isSettingsOpen}
@@ -9467,7 +6566,6 @@ export default function Editor({
         isEditorJudgementGlowEnabled={isEditorJudgementGlowEnabled}
         isVSyncEnabled={isVSyncEnabled}
         isDr3FpPreviewEnabled={isDr3FpPreviewEnabled}
-        isPreviewPrecomputeEnabled={isPreviewPrecomputeEnabled}
         isLanguageMenuOpen={isLanguageMenuOpen}
         isSelectionTypeMenuOpen={isSelectionTypeMenuOpen}
         isStatisticsRefreshRateMenuOpen={isStatisticsRefreshRateMenuOpen}
@@ -9475,15 +6573,9 @@ export default function Editor({
         selectionType={selectionType}
         statisticsRefreshRate={statisticsRefreshRate}
         musicVolume={musicVolume}
+        audioCalibrationMs={audioCalibrationMs}
         tapSoundVolume={tapSoundVolume}
         flickSoundVolume={flickSoundVolume}
-        isPreviewSpritesEnabled={isPreviewSpritesEnabled}
-        isPreviewHitFxEnabled={isPreviewHitFxEnabled}
-        isPreviewChartSpeedChangesEnabled={isPreviewChartSpeedChangesEnabled}
-        isPreviewCameraTiltEnabled={isPreviewCameraTiltEnabled}
-        isPreviewCameraMovementEnabled={isPreviewCameraMovementEnabled}
-        isPreviewNoteSpeedChangesEnabled={isPreviewNoteSpeedChangesEnabled}
-        isPreviewNoteAppearModeEnabled={isPreviewNoteAppearModeEnabled}
         setIsExitWarningOpen={setIsExitWarningOpen}
         setIsSettingsOpen={setIsSettingsOpen}
         setIsHelpOpen={setIsHelpOpen}
@@ -9496,7 +6588,6 @@ export default function Editor({
         setIsEditorJudgementGlowEnabled={setIsEditorJudgementGlowEnabled}
         setIsVSyncEnabled={setIsVSyncEnabled}
         setIsDr3FpPreviewEnabled={setIsDr3FpPreviewEnabled}
-        setIsPreviewPrecomputeEnabled={setIsPreviewPrecomputeEnabled}
         setIsLanguageMenuOpen={setIsLanguageMenuOpen}
         setIsSelectionTypeMenuOpen={setIsSelectionTypeMenuOpen}
         setIsStatisticsRefreshRateMenuOpen={setIsStatisticsRefreshRateMenuOpen}
@@ -9504,15 +6595,9 @@ export default function Editor({
         setSelectionType={setSelectionType}
         setStatisticsRefreshRate={setStatisticsRefreshRate}
         setMusicVolume={setMusicVolume}
+        setAudioCalibrationMs={setAudioCalibrationMs}
         setTapSoundVolume={setTapSoundVolume}
         setFlickSoundVolume={setFlickSoundVolume}
-        setIsPreviewSpritesEnabled={setIsPreviewSpritesEnabled}
-        setIsPreviewHitFxEnabled={setIsPreviewHitFxEnabled}
-        setIsPreviewChartSpeedChangesEnabled={setIsPreviewChartSpeedChangesEnabled}
-        setIsPreviewCameraTiltEnabled={setIsPreviewCameraTiltEnabled}
-        setIsPreviewCameraMovementEnabled={setIsPreviewCameraMovementEnabled}
-        setIsPreviewNoteSpeedChangesEnabled={setIsPreviewNoteSpeedChangesEnabled}
-        setIsPreviewNoteAppearModeEnabled={setIsPreviewNoteAppearModeEnabled}
         tierBadge={tierBadge}
         isXPositionGridEnabled={isXPositionGridEnabled}
         isOutOfBoundsPlacementEnabled={isOutOfBoundsPlacementEnabled}
@@ -9557,6 +6642,9 @@ export default function Editor({
         exportChartData={runAsyncTutorialOperation('export', exportChartData, 'cancelled')}
         fps={fps}
         renderedObjects={renderedObjects}
+        isDevModeEnabled={isDevModeEnabled}
+        devStatsRefs={devStatsRefs}
+        onToggleDevMode={toggleDevMode}
         onPerformanceStatsMouseEnter={() => {
           shouldCountRenderedObjectsRef.current = true;
           setIsFpsCounterHovered(true);
@@ -9571,10 +6659,8 @@ export default function Editor({
           setRenderedObjects(0);
         }}
         leftSidebarProps={leftSidebarProps}
-        previewDisplayMode={previewDisplayMode}
-        setPreviewDisplayMode={setPreviewDisplayMode}
-        preview3DTiltDegrees={preview3DTiltDegrees}
-        setPreview3DTiltDegrees={setPreview3DTiltDegrees}
+        viewer3DSettings={viewer3DSettings}
+        setViewer3DSettings={setViewer3DSettings}
         canvasStageProps={canvasStageProps}
         rightSidebarProps={rightSidebarProps}
         nscToolProps={nscToolProps}
