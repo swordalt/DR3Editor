@@ -11,6 +11,11 @@
  */
 
 const START_LEAD_SECONDS = 0.05;
+// ctx.currentTime only advances once per audio callback (~10ms+), so frames read it in uneven
+// steps. getTime() glides along performance.now() and eases toward the stepped clock instead.
+const SMOOTHING_TIME_CONSTANT_SECONDS = 0.15;
+// Past this, the smoothed time snaps to the raw clock (stall, tab throttling, device change).
+const SMOOTHING_SNAP_SECONDS = 0.05;
 
 const getAudioContextCtor = () => (
   window.AudioContext
@@ -34,6 +39,9 @@ export class SongClock {
   private startedAtCtx = 0;
   private startedAtPlayback = 0;
   private loadToken = 0;
+  /** Last smoothed playback time and the performance.now() (seconds) it was computed at. */
+  private smoothTime: number | null = null;
+  private smoothPerf = 0;
 
   constructor() {
     const Ctor = getAudioContextCtor();
@@ -89,9 +97,33 @@ export class SongClock {
     else this.pausedAt = time;
   }
 
-  /** Current playback time: what is audible right now. */
+  /** Current playback time: what is audible right now, smoothed for per-frame reads. */
   getTime() {
     if (!this.playing) return this.pausedAt;
+    const raw = this.getRawTime();
+    const perf = performance.now() / 1000;
+    const prev = this.smoothTime;
+    if (prev === null) {
+      this.smoothTime = raw;
+      this.smoothPerf = perf;
+      return raw;
+    }
+
+    const dt = perf - this.smoothPerf;
+    if (dt <= 0) return prev;
+    const predicted = prev + dt * this.rate;
+    const error = raw - predicted;
+    const next = Math.abs(error) > SMOOTHING_SNAP_SECONDS
+      ? raw
+      // Never step backwards while playing; a negative error just slows the glide.
+      : Math.max(prev, predicted + error * (1 - Math.exp(-dt / SMOOTHING_TIME_CONSTANT_SECONDS)));
+    this.smoothTime = next;
+    this.smoothPerf = perf;
+    return next;
+  }
+
+  /** Unsmoothed playback time, stepping with the audio callback. */
+  private getRawTime() {
     return Math.max(0, this.startedAtPlayback + (this.ctx.currentTime - this.startedAtCtx - this.latency) * this.rate);
   }
 
@@ -148,6 +180,7 @@ export class SongClock {
 
   private startAt(time: number) {
     this.stopSource();
+    this.smoothTime = null;
     const when = this.ctx.currentTime + START_LEAD_SECONDS;
     this.startedAtCtx = when;
     this.startedAtPlayback = time;
