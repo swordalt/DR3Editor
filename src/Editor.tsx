@@ -4,7 +4,8 @@ import EditorLayout from './components/EditorLayout';
 import type { Viewer3DSettings, Viewer3DStats } from './viewer3d/embed';
 import EditorFilePreviewModal from './components/EditorFilePreviewModal';
 import type { NoteMultiEditCondition, NoteMultiEditRequest, NoteMultiEditResult } from './components/EditorNoteMultiEditModal';
-import type { CameraRotationToolKeyframe, CameraRotationToolRequest, CameraRotationToolResult } from './components/EditorCameraRotationToolModal';
+import type { CameraRotationToolRequest, CameraRotationToolResult } from './components/EditorCameraRotationToolModal';
+import { formatCameraRotationAngle, sampleCameraRotationEvents } from './editor/cameraRotationEvents';
 import { NOTE_TYPES, AVAILABLE_NOTE_TYPES, HOLD_CONNECTOR_TYPES, HOLD_CENTER_TYPES, HOLD_END_TYPES, HOLD_START_TYPES, UNKNOWN_NOTE_TYPE, canTypeHaveParent, getConnectorFill, shouldOmitParentForType } from './constants/editorConstants';
 import type { BpmChange, EditorFormData, EditorMode, Note, ProjectData, SelectionBox, SpeedChange, TimedBpmChange } from './types/editorTypes';
 import type { ExportFormat } from './types/exportTypes';
@@ -5615,37 +5616,54 @@ export default function Editor({
       };
     }
 
-    const sortedRequestKeyframes = [...request.keyframes]
-      .filter(keyframe => Number.isFinite(keyframe.location) && (keyframe.angle === 'native' || Number.isFinite(keyframe.angle)))
-      .sort((a, b) => a.location - b.location);
-    const sortedKeyframes = sortedRequestKeyframes.map((keyframe, keyframeIndex) => {
-      if (keyframe.angle === 'native') {
-        return keyframe;
-      }
-
-      const halfTurnCenter = getCameraRotationToolHalfTurnCenter(keyframe.angle);
-      const neighboringKeyframes = [
-        sortedRequestKeyframes[keyframeIndex - 1],
-        sortedRequestKeyframes[keyframeIndex + 1],
-      ];
-      const preferUpperHalfTurnMargin = isCameraRotationToolHalfTurnAngle(keyframe.angle)
-        && neighboringKeyframes.some(neighboringKeyframe => (
-          neighboringKeyframe
-          && neighboringKeyframe.angle !== 'native'
-          && doesCameraRotationToolAnglePreferUpperHalfTurnMargin(neighboringKeyframe.angle, halfTurnCenter)
-        ));
-
+    const sampledSegments = sampleCameraRotationEvents(
+      request.events,
+      request.stepsPerMeasure,
+      timepos => getCameraRotationToolNativeTiltState(timepos).tiltDegrees,
+    )
+      .map(segment => ({
+        ...segment,
+        start: roundCameraRotationToolChartValue(Math.max(0, segment.start)),
+        end: roundCameraRotationToolChartValue(Math.max(0, segment.end)),
+      }))
+      .filter(segment => segment.end - segment.start > SNAP_EPSILON)
+      .sort((a, b) => a.start - b.start);
+    const stabilizeSegmentAngle = (angle: number, neighborAngles: number[]) => {
+      const halfTurnCenter = getCameraRotationToolHalfTurnCenter(angle);
+      const preferUpperHalfTurnMargin = isCameraRotationToolHalfTurnAngle(angle)
+        && neighborAngles.some(neighborAngle => doesCameraRotationToolAnglePreferUpperHalfTurnMargin(neighborAngle, halfTurnCenter));
+      return stabilizeCameraRotationToolTargetAngle(angle, preferUpperHalfTurnMargin);
+    };
+    const isSegmentJoined = (
+      first: (typeof sampledSegments)[number] | undefined,
+      second: (typeof sampledSegments)[number] | undefined,
+    ) => Boolean(
+      first
+      && second
+      && Math.abs(first.end - second.start) <= SNAP_EPSILON
+      && Math.abs(first.endAngle - second.startAngle) <= CAMERA_ROTATION_TOOL_TARGET_EPSILON
+    );
+    const targetSegments = sampledSegments.map((segment, segmentIndex) => {
+      const previousSegment = sampledSegments[segmentIndex - 1];
+      const nextSegment = sampledSegments[segmentIndex + 1];
       return {
-        ...keyframe,
-        angle: stabilizeCameraRotationToolTargetAngle(keyframe.angle, preferUpperHalfTurnMargin),
+        ...segment,
+        startAngle: stabilizeSegmentAngle(segment.startAngle, [
+          segment.endAngle,
+          ...(isSegmentJoined(previousSegment, segment) && previousSegment ? [previousSegment.startAngle] : []),
+        ]),
+        endAngle: stabilizeSegmentAngle(segment.endAngle, [
+          segment.startAngle,
+          ...(isSegmentJoined(segment, nextSegment) && nextSegment ? [nextSegment.endAngle] : []),
+        ]),
       };
     });
 
-    if (sortedKeyframes.length < 2) {
+    if (targetSegments.length === 0) {
       return {
         generatedNoteCount: 0,
         intervalCount: 0,
-        message: text.cameraRotationTool.needTwoKeyframes,
+        message: text.cameraRotationTool.noIntervals,
       };
     }
 
@@ -5745,25 +5763,17 @@ export default function Editor({
       return true;
     };
 
-    for (let keyframeIndex = 0; keyframeIndex < sortedKeyframes.length - 1; keyframeIndex += 1) {
-      const currentKeyframe = sortedKeyframes[keyframeIndex];
-      const nextKeyframe = sortedKeyframes[keyframeIndex + 1];
-      const intervalStart = roundCameraRotationToolChartValue(Math.max(0, currentKeyframe.location));
-      const intervalEnd = roundCameraRotationToolChartValue(Math.max(intervalStart, nextKeyframe.location));
-      const isFullyNativeInterval = currentKeyframe.angle === 'native' && nextKeyframe.angle === 'native';
-      if (intervalEnd - intervalStart <= SNAP_EPSILON || isFullyNativeInterval) {
+    let previousSegmentEnd: number | null = null;
+    for (const segment of targetSegments) {
+      const intervalStart = segment.start;
+      const intervalEnd = segment.end;
+      if (previousSegmentEnd === null || Math.abs(previousSegmentEnd - intervalStart) > SNAP_EPSILON) {
         resetGeneratedChains();
-        continue;
       }
+      previousSegmentEnd = intervalEnd;
 
-      const intervalStartAngle = currentKeyframe.angle === 'native'
-        ? getCameraRotationToolNativeTiltState(intervalStart).tiltDegrees
-        : currentKeyframe.angle;
-      const intervalEndAngle = nextKeyframe.angle === 'native'
-        ? getCameraRotationToolNativeTiltState(
-          Math.max(intervalStart, intervalEnd - (10 ** -CAMERA_ROTATION_TOOL_CHART_PRECISION) / 2),
-        ).tiltDegrees
-        : nextKeyframe.angle;
+      const intervalStartAngle = segment.startAngle;
+      const intervalEndAngle = segment.endAngle;
 
       const splitPoints = new Set<number>([intervalStart, intervalEnd]);
       cameraRotationToolBaseTiltSegments.forEach((segment) => {
@@ -5893,8 +5903,9 @@ export default function Editor({
     const previousGeneratedNoteIdSet = new Set(cameraRotationToolGeneratedNoteIds);
     const baseNotes = stateRef.current.notes.filter(note => !previousGeneratedNoteIdSet.has(note.id));
     const generatedNoteIds = generatedNotes.map(note => note.id);
-    const keyframeDetail = sortedKeyframes
-      .map((keyframe: CameraRotationToolKeyframe) => `${formatCameraRotationToolNumber(keyframe.location)}:${keyframe.angle === 'native' ? 'native' : formatCameraRotationToolNumber(keyframe.angle)}`)
+    const eventDetail = [...request.events]
+      .sort((a, b) => a.start - b.start)
+      .map(event => `${formatCameraRotationToolNumber(event.start)}-${formatCameraRotationToolNumber(event.end)}:${formatCameraRotationAngle(event.startAngle)}>${formatCameraRotationAngle(event.endAngle)}:${event.easing}`)
       .join(';');
 
     nextNoteIdRef.current = nextGeneratedId;
@@ -5904,7 +5915,7 @@ export default function Editor({
       detail: formatTranslation(text.cameraRotationTool.historyDetail, {
         notes: generatedNotes.length,
         intervals: generatedIntervalCount,
-        keyframes: keyframeDetail,
+        events: eventDetail,
       }),
     });
     setNotes([...baseNotes, ...generatedNotes]);
