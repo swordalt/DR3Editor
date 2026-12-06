@@ -622,7 +622,13 @@ export const en = {
     devSyncDrift: 'Sync drift',
     devPlaybackSpeed: 'Speed',
     devAudioOffset: 'Audio offset',
+    viewerCpu: 'CPU / frame',
+    viewerDrawCalls: 'Draw calls',
+    viewerTriangles: 'Triangles',
+    viewerLiveNotes: 'Live notes',
+    viewerParticles: 'Particles',
     statisticsLabel: 'Performance statistics: {fps} FPS, {renderedObjects} rendered objects',
+    previewStatisticsLabel: '3D preview performance statistics: {fps} FPS',
   },
   status: {
     dr3FpStages: {

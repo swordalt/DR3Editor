@@ -24,6 +24,17 @@ export interface Viewer3DSettings {
   hitEffects: boolean;
 }
 
+/** The standalone viewer's stats readout, averaged over each report window. */
+export interface Viewer3DStats {
+  fps: number;
+  /** Average main-thread time per frame, in ms. */
+  cpuMs: number;
+  drawCalls: number;
+  triangles: number;
+  liveNotes: number;
+  particles: number;
+}
+
 export interface Viewer3DChartMeta {
   title?: string;
   artist?: string;
@@ -61,6 +72,8 @@ export interface Viewer3DOptions {
   /** Song time in ms (audio buffer position minus encoder delay). */
   clock: () => number;
   isPlaying: () => boolean;
+  /** Called about every 500ms while the frame loop runs. */
+  onStats?: (stats: Viewer3DStats) => void;
 }
 
 export const VIEWER3D_DEFAULT_SETTINGS: Viewer3DSettings = {
@@ -78,6 +91,7 @@ const MUSIC_VOLUME_SCALE = 0.5;
 // While a tab is hidden rAF stops but the song keeps playing; a frame that jumps further than this
 // is a seek, not a step, or every skipped note would be judged (and spawn effects) at once.
 const MAX_STEP_MS = 250;
+const STATS_INTERVAL_MS = 500;
 
 const clamp = (v: unknown, lo: number, hi: number, step: number, fallback: number) => {
   const n = Number(v);
@@ -99,7 +113,7 @@ function normalizeSettings(s: Viewer3DSettings): Viewer3DSettings {
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the vendored viewer modules are untyped JS */
 export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
-  const { canvas, assetBase, clock, isPlaying } = opts;
+  const { canvas, assetBase, clock, isPlaying, onStats } = opts;
   const songMs = () => {
     const t = clock();
     return Number.isFinite(t) ? t : 0;
@@ -177,6 +191,27 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
   // --- frame loop (main.js frame()) ---
   let last = 0;
   let prevSongMs = 0;
+  let statsAt = 0;
+  let statsFrames = 0;
+  let statsCpuMs = 0;
+  const resetStats = (now: number) => {
+    statsAt = now;
+    statsFrames = 0;
+    statsCpuMs = 0;
+  };
+  const reportStats = (nowWall: number) => {
+    if (!onStats || nowWall - statsAt < STATS_INTERVAL_MS) return;
+    const info = renderer.gl.info.render;
+    onStats({
+      fps: Math.round((statsFrames * 1000) / (nowWall - statsAt)),
+      cpuMs: statsFrames ? statsCpuMs / statsFrames : 0,
+      drawCalls: info.calls,
+      triangles: info.triangles,
+      liveNotes: playfield?.stats.active ?? 0,
+      particles: hitEffects.particleCount,
+    });
+    resetStats(nowWall);
+  };
   const frame = (nowWall: number) => {
     rafId = 0;
     if (!running || disposed) return;
@@ -184,6 +219,7 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
     const dt = last ? Math.min(0.1, (nowWall - last) / 1000) : 0;
     last = nowWall;
     if (!loaded || !playfield) return;
+    const cpuStart = performance.now();
     const playing = isPlaying();
     const now = songMs();
     // A jump forward past one frame's worth, or any step backwards, is a seek: re-place every note
@@ -209,6 +245,9 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
       hitEffects.draw(camera);
       judgeSprites.draw();
     });
+    statsCpuMs += performance.now() - cpuStart;
+    statsFrames++;
+    reportStats(nowWall);
   };
 
   const disposeAll = () => {
@@ -306,6 +345,7 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
       if (running || disposed) return;
       running = true;
       last = 0;
+      resetStats(performance.now());
       prevSongMs = songMs();
       if (loaded && playfield) playfield.seek(prevSongMs);
       rafId = requestAnimationFrame(frame);

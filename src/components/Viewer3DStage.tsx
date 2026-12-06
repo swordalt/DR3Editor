@@ -4,6 +4,7 @@ import {
   type Viewer3D,
   type Viewer3DChartMeta,
   type Viewer3DSettings,
+  type Viewer3DStats,
 } from '../viewer3d/embed';
 
 interface Viewer3DStageProps {
@@ -19,6 +20,7 @@ interface Viewer3DStageProps {
   settings: Viewer3DSettings;
   audioBuffer: AudioBuffer | null;
   bufferOffsetMs: number;
+  onStats?: (stats: Viewer3DStats) => void;
 }
 
 const ASSET_BASE = `${import.meta.env.BASE_URL}viewer3d-assets/`;
@@ -34,12 +36,13 @@ export default function Viewer3DStage({
   settings,
   audioBuffer,
   bufferOffsetMs,
+  onStats,
 }: Viewer3DStageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<Viewer3D | null>(null);
   const shownRevisionRef = useRef<unknown>(undefined);
-  const callbacksRef = useRef({ getSongMs, isPlaying, getChartText });
-  callbacksRef.current = { getSongMs, isPlaying, getChartText };
+  const callbacksRef = useRef({ getSongMs, isPlaying, getChartText, onStats });
+  callbacksRef.current = { getSongMs, isPlaying, getChartText, onStats };
   const [hasActivated, setHasActivated] = useState(isActive);
   const [viewerVersion, setViewerVersion] = useState(0);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -61,6 +64,7 @@ export default function Viewer3DStage({
         assetBase: ASSET_BASE,
         clock: () => callbacksRef.current.getSongMs(),
         isPlaying: () => callbacksRef.current.isPlaying(),
+        onStats: (stats) => callbacksRef.current.onStats?.(stats),
       });
     } catch (error) {
       console.error('Failed to start the 3D preview:', error);

@@ -129,6 +129,7 @@ export default function EditorLayout(props: any) {
     exportChartData,
     fps,
     renderedObjects,
+    viewerStats,
     isDevModeEnabled,
     devStatsRefs,
     onToggleDevMode,
@@ -384,6 +385,8 @@ export default function EditorLayout(props: any) {
         <EditorPerformanceStats
           fps={fps}
           renderedObjects={renderedObjects}
+          viewerStats={viewerStats}
+          isPreviewMode={isPreviewMode}
           isBackdropBlurDisabled={isBackdropBlurDisabled}
           isDevModeEnabled={isDevModeEnabled}
           devStatsRefs={devStatsRefs}

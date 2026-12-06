@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { convertBpmChangesToTime, createTimeposIndex, getActiveChange, getBeatAtTime, getBpmChangeTimepos, getTimeAtBeat, formatTime } from './utils/editorUtils';
 import EditorLayout from './components/EditorLayout';
-import type { Viewer3DSettings } from './viewer3d/embed';
+import type { Viewer3DSettings, Viewer3DStats } from './viewer3d/embed';
 import EditorFilePreviewModal from './components/EditorFilePreviewModal';
 import type { NoteMultiEditCondition, NoteMultiEditRequest, NoteMultiEditResult } from './components/EditorNoteMultiEditModal';
 import type { CameraRotationToolKeyframe, CameraRotationToolRequest, CameraRotationToolResult } from './components/EditorCameraRotationToolModal';
@@ -386,6 +386,10 @@ export default function Editor({
   const [cameraRotationToolGeneratedNoteIds, setCameraRotationToolGeneratedNoteIds] = useState<number[]>([]);
   const [isOrganizingNotes, setIsOrganizingNotes] = useState(false);
   const [isPreviewMode, setIsPreviewMode] = useState(false);
+  // Preview Mode's performance island shows the 3D viewer's own stats instead of the editor loop's.
+  const [viewer3DStats, setViewer3DStats] = useState<Viewer3DStats | null>(null);
+  const isPreviewModeRef = useRef(false);
+  isPreviewModeRef.current = isPreviewMode;
   const [isLeftPanelCompact, setIsLeftPanelCompact] = useState(false);
   const [isRightPanelCompact, setIsRightPanelCompact] = useState(false);
   const [isLeftPanelContentVisible, setIsLeftPanelContentVisible] = useState(true);
@@ -660,7 +664,7 @@ export default function Editor({
     const elapsed = now - fpsWindowStartRef.current;
 
     if (elapsed >= PERFORMANCE_STATS_UPDATE_INTERVAL_MS) {
-      setFps(Math.round((fpsFrameCountRef.current * 1000) / elapsed));
+      if (!isPreviewModeRef.current) setFps(Math.round((fpsFrameCountRef.current * 1000) / elapsed));
       fpsFrameCountRef.current = 0;
       fpsWindowStartRef.current = now;
     }
@@ -882,6 +886,10 @@ export default function Editor({
       setLiveStatsTime(currentTime);
     }
   }, [currentTime, isPlaying, shouldShowChartStatistics]);
+
+  useEffect(() => {
+    if (!isPreviewMode) setViewer3DStats(null);
+  }, [isPreviewMode]);
 
   useEffect(() => {
     shouldCountRenderedObjectsRef.current = isFpsCounterHovered;
@@ -6434,6 +6442,7 @@ export default function Editor({
     settings: viewer3DSettings,
     audioBuffer: songBuffer,
     bufferOffsetMs: 0,
+    onStats: setViewer3DStats,
   };
 
   const canvasStageProps = {
@@ -6642,6 +6651,7 @@ export default function Editor({
         exportChartData={runAsyncTutorialOperation('export', exportChartData, 'cancelled')}
         fps={fps}
         renderedObjects={renderedObjects}
+        viewerStats={isPreviewMode ? viewer3DStats : null}
         isDevModeEnabled={isDevModeEnabled}
         devStatsRefs={devStatsRefs}
         onToggleDevMode={toggleDevMode}
