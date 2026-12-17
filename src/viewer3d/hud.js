@@ -175,22 +175,19 @@ export class Hud {
     this.combo.blue.color = [0, 1, 1];
   }
 
-  /** Song metadata (StartA) and the chart's note times, for the autoplay score. */
-  setSong({ title, artist, tier, cover, noteTimes }) {
-    const n = (name) => this.node('CanvasSongData', name);
-    this.setSongInfo({ title, artist, cover });
-    n('TextSongHard').text.text = `Tier ${tier === 0 ? '?' : tier}`;
-    n('TextSongHard').text.color = tierColor(tier);
+  /** The chart's note times, for the autoplay score. */
+  setNoteTimes(noteTimes) {
     this.noteTimes = Float64Array.from(noteTimes).sort();
     this.resetCounts(0);
-    this.panels.get('CanvasSongData').dirty = true;
   }
 
-  /** The song-data panel's title, artist and cover, without touching the score. */
-  setSongInfo({ title, artist, cover }) {
+  /** The song-data panel's title, artist, tier and cover, without touching the score. */
+  setSongInfo({ title, artist, tier, cover }) {
     const n = (name) => this.node('CanvasSongData', name);
     n('TextSongTitle').text.text = title;
     n('TextSongArtist').text.text = artist;
+    n('TextSongHard').text.text = `Tier ${tier === 0 ? '?' : tier}`;
+    n('TextSongHard').text.color = tierColor(tier);
     if (cover) {
       this.sprites.set('__cover', { img: cover, meta: { ppu: 100, border: [0, 0, 0, 0] } });
       n('ImageSongImage').image.sprite = '__cover';

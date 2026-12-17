@@ -6,6 +6,7 @@ import {
   type Viewer3DSettings,
   type Viewer3DStats,
 } from '../viewer3d/embed';
+import { loadImage } from '../viewer3d/ui-canvas';
 
 interface Viewer3DStageProps {
   /** Preview Mode is showing. The viewer is created on first activation and kept (hidden) afterwards. */
@@ -17,6 +18,7 @@ interface Viewer3DStageProps {
   getChartText: () => string;
   chartRevision: unknown;
   chartMeta: Viewer3DChartMeta;
+  illustration: File | null;
   settings: Viewer3DSettings;
   audioBuffer: AudioBuffer | null;
   bufferOffsetMs: number;
@@ -33,6 +35,7 @@ export default function Viewer3DStage({
   getChartText,
   chartRevision,
   chartMeta,
+  illustration,
   settings,
   audioBuffer,
   bufferOffsetMs,
@@ -115,6 +118,36 @@ export default function Viewer3DStage({
     viewerRef.current?.setAudioBuffer(audioBuffer, bufferOffsetMs);
   }, [audioBuffer, bufferOffsetMs, viewerVersion]);
 
+  useEffect(() => {
+    viewerRef.current?.setChartMeta(chartMeta);
+  }, [chartMeta, viewerVersion]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    if (!illustration) {
+      viewer.setChartMeta({ cover: null });
+      return;
+    }
+
+    let isCurrent = true;
+    const url = URL.createObjectURL(illustration);
+    loadImage(url)
+      .then(
+        (cover) => {
+          if (isCurrent) viewer.setChartMeta({ cover: cover as HTMLImageElement });
+        },
+        (error) => {
+          console.warn('Failed to load the illustration for the 3D preview:', error);
+          if (isCurrent) viewer.setChartMeta({ cover: null });
+        },
+      )
+      .finally(() => URL.revokeObjectURL(url));
+    return () => {
+      isCurrent = false;
+    };
+  }, [illustration, viewerVersion]);
+
   // Push the chart: at once when entering preview, debounced while editing during preview.
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -124,7 +157,7 @@ export default function Viewer3DStage({
       shownRevisionRef.current = chartRevision;
       let error: string | null;
       try {
-        error = viewer.setChartText(callbacksRef.current.getChartText(), chartMeta);
+        error = viewer.setChartText(callbacksRef.current.getChartText());
       } catch (buildError) {
         error = buildError instanceof Error ? buildError.message : String(buildError);
       }
@@ -137,7 +170,7 @@ export default function Viewer3DStage({
     }
     const timeoutId = window.setTimeout(push, CHART_PUSH_DEBOUNCE_MS);
     return () => window.clearTimeout(timeoutId);
-  }, [chartMeta, chartRevision, isActive, viewerVersion]);
+  }, [chartRevision, isActive, viewerVersion]);
 
   return (
     <div className={`absolute inset-0 z-[1] bg-black ${isActive ? '' : 'hidden'}`}>

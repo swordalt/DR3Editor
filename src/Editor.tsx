@@ -6450,6 +6450,7 @@ export default function Editor({
     getChartText: getViewer3DChartText,
     chartRevision: viewer3DChartRevision,
     chartMeta: viewer3DChartMeta,
+    illustration: projectData?.songIllustration ?? null,
     settings: viewer3DSettings,
     audioBuffer: songBuffer,
     bufferOffsetMs: 0,

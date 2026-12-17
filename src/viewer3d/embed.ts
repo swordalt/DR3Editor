@@ -39,6 +39,8 @@ export interface Viewer3DChartMeta {
   title?: string;
   artist?: string;
   tier?: number;
+  /** Song illustration; the placeholder cover shows when unset. */
+  cover?: HTMLImageElement | null;
 }
 
 export interface Viewer3D {
@@ -48,7 +50,9 @@ export interface Viewer3D {
    * Parses and shows a chart. Returns an error message (and keeps showing the last good chart) if it
    * cannot be read, or null on success. Callable before `ready`: the chart is shown once loaded.
    */
-  setChartText(text: string, meta?: Viewer3DChartMeta): string | null;
+  setChartText(text: string): string | null;
+  /** Updates the given song-info fields without touching the chart or the score. Callable before `ready`. */
+  setChartMeta(meta: Viewer3DChartMeta): void;
   setSettings(s: Partial<Viewer3DSettings>): void;
   /**
    * The decoded song, for the spectrum bars. `bufferOffsetMs` is the buffer position at song time 0
@@ -136,8 +140,8 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
   const playfieldSettings: any = { ...DEFAULTS }; // for playfields made later
   let playfield: any = null;
   let chartDuration = 0; // ms, for the HUD progress slider when no audio is set
-  let pendingChart: { text: string; meta?: Viewer3DChartMeta } | null = null;
-  let lastMeta: Viewer3DChartMeta = {};
+  let pendingChartText: string | null = null;
+  let chartMeta: Viewer3DChartMeta = {};
 
   let audioBuffer: AudioBuffer | null = null;
   let bufferOffsetMs = 0;
@@ -163,26 +167,28 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
     if (!settings.hitEffects) hitEffects.clear();
   };
 
+  const applyChartMeta = () => {
+    hud.setSongInfo({
+      title: chartMeta.title ?? '',
+      artist: chartMeta.artist ?? '',
+      tier: chartMeta.tier ?? 0,
+      cover: chartMeta.cover ?? placeholderCover,
+    });
+  };
+
   /** Builds the playfield for a chart (loadTier without the audio). Throws if the chart is unreadable. */
-  const showChart = (text: string, meta: Viewer3DChartMeta = {}) => {
+  const showChart = (text: string) => {
     const chart: any = prepareChart(parseChart(text));
     const next: any = new Playfield(chart, playfieldSettings);
     playfield = next;
     playfield.onJudge = onJudge;
-    lastMeta = meta;
     chartDuration = Math.max(0, chart.lastNoteTime);
     clearEffects();
     applySettings();
     const now = songMs();
     playfield.seek(now);
     prevSongMs = now;
-    hud.setSong({
-      title: meta.title ?? '',
-      artist: meta.artist ?? '',
-      tier: meta.tier ?? 0,
-      cover: placeholderCover,
-      noteTimes: chart.notes.map((n: any) => n.ms),
-    });
+    hud.setNoteTimes(chart.notes.map((n: any) => n.ms));
     hud.resetCounts(now);
   };
 
@@ -287,12 +293,13 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
     await renderer.warmUp();
     if (disposed) return lateCleanup();
     loaded = true;
+    applyChartMeta();
     showChart(EMPTY_CHART);
-    if (pendingChart) {
-      const { text, meta } = pendingChart;
-      pendingChart = null;
+    if (pendingChartText !== null) {
+      const text = pendingChartText;
+      pendingChartText = null;
       try {
-        showChart(text, meta);
+        showChart(text);
       } catch (e) {
         console.warn(`Viewer3D: chart could not be read: ${errorMessage(e)}`);
       }
@@ -304,7 +311,7 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
   const viewer: Viewer3D = {
     ready,
 
-    setChartText(text, meta) {
+    setChartText(text) {
       if (disposed) return 'viewer disposed';
       if (!loaded) {
         // Validate now so the caller still gets the error; show it once assets are in.
@@ -313,15 +320,21 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
         } catch (e) {
           return errorMessage(e);
         }
-        pendingChart = { text, meta };
+        pendingChartText = text;
         return null;
       }
       try {
-        showChart(text, meta ?? lastMeta);
+        showChart(text);
         return null;
       } catch (e) {
         return errorMessage(e);
       }
+    },
+
+    setChartMeta(meta) {
+      if (disposed) return;
+      chartMeta = { ...chartMeta, ...meta };
+      if (loaded) applyChartMeta();
     },
 
     setSettings(s) {
@@ -368,7 +381,7 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
       if (disposed) return lateCleanup();
       viewer.stop();
       disposed = true;
-      pendingChart = null;
+      pendingChartText = null;
       playfield = null;
       audioBuffer = null;
       spectrum = null;

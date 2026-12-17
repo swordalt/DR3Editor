@@ -1,5 +1,5 @@
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import EditorLeftSidebarShell, { type LeftSidebarShellProps } from './EditorLeftSidebarShell';
 import { translations } from '../lang';
 import type { Viewer3DSettings } from '../viewer3d/embed';
 
@@ -104,10 +104,7 @@ export default function EditorPreviewSidebar({
   toggleLeftPanelCompact,
   viewer3DSettings,
   setViewer3DSettings,
-}: {
-  isLeftPanelCompact: boolean;
-  isLeftPanelContentVisible: boolean;
-  toggleLeftPanelCompact: () => void;
+}: LeftSidebarShellProps & {
   viewer3DSettings: Viewer3DSettings;
   setViewer3DSettings: Dispatch<SetStateAction<Viewer3DSettings>>;
 }) {
@@ -115,18 +112,13 @@ export default function EditorPreviewSidebar({
   const update = (patch: Partial<Viewer3DSettings>) => setViewer3DSettings((current) => ({ ...current, ...patch }));
 
   return (
-    <aside className={`${isLeftPanelCompact ? 'w-12' : 'w-64'} shrink-0 border-r border-neutral-800 bg-neutral-900/30 flex flex-col transition-all duration-300 overflow-hidden`}>
-      <div className={`p-2 border-b border-neutral-800 flex ${isLeftPanelContentVisible ? 'justify-start' : 'justify-center'}`}>
-        <button
-          onClick={toggleLeftPanelCompact}
-          className={`flex items-center gap-2 rounded text-neutral-400 hover:bg-neutral-800 hover:text-white transition-colors ${isLeftPanelContentVisible ? 'px-2 py-1 text-xs font-medium' : 'p-1'}`}
-        >
-          {isLeftPanelCompact ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-          {isLeftPanelContentVisible && <span>{text.sidebar.collapseWindow}</span>}
-        </button>
-      </div>
+    <EditorLeftSidebarShell
+      isLeftPanelCompact={isLeftPanelCompact}
+      isLeftPanelContentVisible={isLeftPanelContentVisible}
+      toggleLeftPanelCompact={toggleLeftPanelCompact}
+    >
       {isLeftPanelContentVisible && (
-      <div className="flex flex-col gap-4 overflow-y-auto p-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         <div className="text-xs font-semibold uppercase tracking-wider text-neutral-500">{text.sidebar.previewMode}</div>
         <PreviewSettingSection title="Notes">
           <PreviewSettingSlider
@@ -173,6 +165,6 @@ export default function EditorPreviewSidebar({
         </PreviewSettingSection>
       </div>
       )}
-    </aside>
+    </EditorLeftSidebarShell>
   );
 }
