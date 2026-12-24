@@ -159,8 +159,11 @@ function makePositionCurve(notes) {
   const seen = new Set();
   const keys = [[0, 0]];
   let p = 0;
-  for (const n of notes) {
-    if (!isMover(n.kind)) continue;
+  // Offsets accumulate, so use export order (time, position, ID): unorganized IDs may not be chronological.
+  const movers = notes
+    .filter((n) => isMover(n.kind))
+    .sort((a, b) => a.time - b.time || a.pos - b.pos || a.id - b.id);
+  for (const n of movers) {
     if (!seen.has(n.parent_time)) {
       seen.add(n.parent_time);
       keys.push([n.parent_ms / 1000, p]);
