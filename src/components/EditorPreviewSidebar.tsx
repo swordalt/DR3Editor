@@ -2,6 +2,7 @@ import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import EditorLeftSidebarShell, { type LeftSidebarShellProps } from './EditorLeftSidebarShell';
 import { translations } from '../lang';
 import type { Viewer3DSettings } from '../viewer3d/embed';
+import * as measure from '../viewer3d/measure-settings.js';
 
 interface PreviewSettingToggleProps {
   label: string;
@@ -153,6 +154,24 @@ export default function EditorPreviewSidebar({
             max={3}
             step={1}
             onChange={(arrowOpacity) => update({ arrowOpacity })}
+          />
+        </PreviewSettingSection>
+        <PreviewSettingSection title="Measure lines">
+          <PreviewSettingSlider
+            label="Measure line thickness"
+            value={viewer3DSettings.measureLineWidth}
+            min={0}
+            max={measure.thickness.maxLevel}
+            step={1}
+            onChange={(measureLineWidth) => update({ measureLineWidth })}
+          />
+          <PreviewSettingSlider
+            label="Measure line opacity"
+            value={viewer3DSettings.measureLineOpacity}
+            min={0}
+            max={measure.opacity.maxLevel}
+            step={1}
+            onChange={(measureLineOpacity) => update({ measureLineOpacity })}
           />
         </PreviewSettingSection>
         <PreviewSettingSection title="Effects">

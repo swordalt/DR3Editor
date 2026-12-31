@@ -10,6 +10,7 @@ import { Spectrum } from './spectrum.js';
 import { Hud } from './hud.js';
 import { loadImage } from './ui-canvas.js';
 import { HitEffects, JudgeSprites } from './particles.js';
+import * as measure from './measure-settings.js';
 
 export interface Viewer3DSettings {
   /** 1-15, the game's labelled scroll speed. */
@@ -22,6 +23,12 @@ export interface Viewer3DSettings {
   arrowOpacity: number;
   /** Hit particles on/off; the PERFECT text always shows. */
   hitEffects: boolean;
+  /** Combine overlapping hit effects of the same preset at nearly identical positions and sizes. */
+  mergeHitEffects: boolean;
+  /** 0-3, level into measure-settings thickness scale. */
+  measureLineWidth: number;
+  /** 0-3, level into measure-settings opacity scale. */
+  measureLineOpacity: number;
 }
 
 /** The standalone viewer's stats readout, averaged over each report window. */
@@ -86,6 +93,9 @@ export const VIEWER3D_DEFAULT_SETTINGS: Viewer3DSettings = {
   flickArrowSize: DEFAULTS.flickSize,
   arrowOpacity: DEFAULTS.tapAlpha,
   hitEffects: true,
+  mergeHitEffects: false,
+  measureLineWidth: 1,
+  measureLineOpacity: 1,
 };
 
 // A chart with no notes, so the stage renders before any chart is loaded.
@@ -112,6 +122,9 @@ function normalizeSettings(s: Viewer3DSettings): Viewer3DSettings {
     flickArrowSize: clamp(s.flickArrowSize, sizeLo, sizeHi, 1, d.flickArrowSize),
     arrowOpacity: clamp(s.arrowOpacity, alphaLo, alphaHi, 1, d.arrowOpacity),
     hitEffects: typeof s.hitEffects === 'boolean' ? s.hitEffects : d.hitEffects,
+    mergeHitEffects: typeof s.mergeHitEffects === 'boolean' ? s.mergeHitEffects : d.mergeHitEffects,
+    measureLineWidth: clamp(s.measureLineWidth, 0, measure.thickness.maxLevel, 1, d.measureLineWidth),
+    measureLineOpacity: clamp(s.measureLineOpacity, 0, measure.opacity.maxLevel, 1, d.measureLineOpacity),
   };
 }
 
@@ -124,6 +137,7 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
   };
 
   const renderer: any = new SceneRenderer(canvas);
+  const inView = renderer.inView.bind(renderer);
   const hud: any = new Hud(renderer);
   const hitEffects: any = new HitEffects(renderer.mainRoot);
   const judgeSprites: any = new JudgeSprites(renderer.mainRoot);
@@ -148,9 +162,9 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
   let spectrum: any = null;
 
   // Judge() under autoplay: every note is a PERFECT-J, with the hit effect for its kind.
-  const onJudge = (note: any, x: number) => {
-    judgeSprites.spawn('perfectJ', x);
-    hitEffects.spawn(note.kind, x, note.width);
+  const onJudge = (note: any, x: number, age = 0) => {
+    judgeSprites.spawn('perfectJ', x, age);
+    hitEffects.enqueue(note.kind, x, note.width, age);
   };
   const clearEffects = () => {
     hitEffects.clear();
@@ -158,13 +172,20 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
   };
 
   const applySettings = () => {
+    hitEffects.enabled = settings.hitEffects;
+    hitEffects.mergeOverlaps = settings.mergeHitEffects;
+    if (!settings.hitEffects) hitEffects.clear();
+    if (stageBuilt) {
+      renderer.setMeasureLineStyle({
+        width: measure.thickness.value(settings.measureLineWidth),
+        opacity: measure.opacity.value(settings.measureLineOpacity),
+      });
+    }
     if (!playfield) return;
     playfield.setNoteSpeed(settings.scrollSpeed * 2); // the game's noteSpeed is twice the labelled speed
     const style = arrorStyle(settings.tapArrowSize, settings.flickArrowSize, settings.arrowOpacity);
     Object.assign(playfieldSettings, style);
     playfield.setArrorStyle(style);
-    hitEffects.enabled = settings.hitEffects;
-    if (!settings.hitEffects) hitEffects.clear();
   };
 
   const applyChartMeta = () => {
@@ -228,13 +249,17 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
     const cpuStart = performance.now();
     const playing = isPlaying();
     const now = songMs();
+    // Effects run on game time: frozen while paused, like the rest of the scene.
+    const effectDt = playing ? dt : 0;
+    hitEffects.update(effectDt);
+    judgeSprites.update(effectDt);
     // A jump forward past one frame's worth, or any step backwards, is a seek: re-place every note
     // instead of stepping, and drop the effects of the time left behind.
     if (now > prevSongMs + MAX_STEP_MS || now < prevSongMs - 1) {
       clearEffects();
       playfield.seek(now);
     } else {
-      playfield.update(now, dt);
+      playfield.update(now, dt, effectDt);
     }
     prevSongMs = now;
     const durationMs = audioBuffer ? audioBuffer.duration * 1000 - bufferOffsetMs : chartDuration;
@@ -243,13 +268,10 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
       const seconds = playing && audioBuffer ? (now + bufferOffsetMs) / 1000 : null;
       renderer.setSpectrum(spectrum.update(audioBuffer, null, seconds, dt, MUSIC_VOLUME_SCALE));
     }
-    // Effects run on game time: frozen while paused, like the rest of the scene.
-    const effectDt = playing ? dt : 0;
-    hitEffects.update(effectDt);
-    judgeSprites.update(effectDt);
     renderer.drawFrame(playfield, (camera: unknown) => {
-      hitEffects.draw(camera);
-      judgeSprites.draw();
+      hitEffects.flush(inView);
+      hitEffects.draw(camera, inView);
+      judgeSprites.draw(inView);
     });
     statsCpuMs += performance.now() - cpuStart;
     statsFrames++;

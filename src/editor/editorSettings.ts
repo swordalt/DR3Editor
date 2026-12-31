@@ -1,4 +1,5 @@
 import { VIEWER3D_DEFAULT_SETTINGS, type Viewer3DSettings } from '../viewer3d/embed';
+import * as measure from '../viewer3d/measure-settings.js';
 import { LANGUAGE_OPTIONS, type LanguageCode } from '../lang';
 
 export const DEFAULT_PIXELS_PER_BEAT = 150;
@@ -130,6 +131,9 @@ const normalizeViewer3DSettings = (saved: Record<string, unknown>): Viewer3DSett
     flickArrowSize: readClampedNumber(saved.flickArrowSize, 1, 4, 1, defaults.flickArrowSize),
     arrowOpacity: readClampedNumber(saved.arrowOpacity, 0, 3, 1, defaults.arrowOpacity),
     hitEffects: typeof saved.hitEffects === 'boolean' ? saved.hitEffects : defaults.hitEffects,
+    mergeHitEffects: typeof saved.mergeHitEffects === 'boolean' ? saved.mergeHitEffects : defaults.mergeHitEffects,
+    measureLineWidth: readClampedNumber(saved.measureLineWidth, 0, measure.thickness.maxLevel, 1, defaults.measureLineWidth),
+    measureLineOpacity: readClampedNumber(saved.measureLineOpacity, 0, measure.opacity.maxLevel, 1, defaults.measureLineOpacity),
   };
 };
 

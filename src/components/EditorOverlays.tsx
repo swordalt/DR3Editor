@@ -45,6 +45,7 @@ interface EditorOverlaysProps {
   isVSyncEnabled: boolean;
   isDr3FpPreviewEnabled: boolean;
   isDevModeEnabled: boolean;
+  isMergeHitEffectsEnabled: boolean;
   isLanguageMenuOpen: boolean;
   isSelectionTypeMenuOpen: boolean;
   isStatisticsRefreshRateMenuOpen: boolean;
@@ -68,6 +69,7 @@ interface EditorOverlaysProps {
   setIsVSyncEnabled: Dispatch<SetStateAction<boolean>>;
   setIsDr3FpPreviewEnabled: Dispatch<SetStateAction<boolean>>;
   onToggleDevMode: () => void;
+  onToggleMergeHitEffects: () => void;
   setIsLanguageMenuOpen: Dispatch<SetStateAction<boolean>>;
   setIsSelectionTypeMenuOpen: Dispatch<SetStateAction<boolean>>;
   setIsStatisticsRefreshRateMenuOpen: Dispatch<SetStateAction<boolean>>;
@@ -337,6 +339,7 @@ export default function EditorOverlays({
   isVSyncEnabled,
   isDr3FpPreviewEnabled,
   isDevModeEnabled,
+  isMergeHitEffectsEnabled,
   isLanguageMenuOpen,
   isSelectionTypeMenuOpen,
   isStatisticsRefreshRateMenuOpen,
@@ -360,6 +363,7 @@ export default function EditorOverlays({
   setIsVSyncEnabled,
   setIsDr3FpPreviewEnabled,
   onToggleDevMode,
+  onToggleMergeHitEffects,
   setIsLanguageMenuOpen,
   setIsSelectionTypeMenuOpen,
   setIsStatisticsRefreshRateMenuOpen,
@@ -818,6 +822,16 @@ export default function EditorOverlays({
             isEnabled={isDevModeEnabled}
             ariaLabel={text.overlays.toggleDevMode}
             onToggle={onToggleDevMode}
+          />
+        </div>
+
+        <div className="mt-4">
+          <SettingsToggle
+            label={text.overlays.mergeHitEffects}
+            description={text.overlays.mergeHitEffectsDescription}
+            isEnabled={isMergeHitEffectsEnabled}
+            ariaLabel={text.overlays.toggleMergeHitEffects}
+            onToggle={onToggleMergeHitEffects}
           />
         </div>
 

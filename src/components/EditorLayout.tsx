@@ -324,6 +324,11 @@ export default function EditorLayout(props: any) {
         setFlickSoundVolume={setFlickSoundVolume}
         isDevModeEnabled={isDevModeEnabled}
         onToggleDevMode={onToggleDevMode}
+        isMergeHitEffectsEnabled={viewer3DSettings.mergeHitEffects}
+        onToggleMergeHitEffects={() => setViewer3DSettings((current: any) => ({
+          ...current,
+          mergeHitEffects: !current.mergeHitEffects,
+        }))}
         onBack={onBack}
       />
 
