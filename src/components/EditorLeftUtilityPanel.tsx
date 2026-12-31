@@ -130,13 +130,13 @@ export default function EditorLeftUtilityPanel(props: any) {
                   ) : (
                     <VirtualizedChangeList
                       items={chartIssues}
-                      rowHeight={124}
+                      rowHeight={156}
                       overscan={8}
                       getKey={(issue: any) => issue.id}
                       className="min-h-0 flex-1 pr-1"
                       renderRow={(issue: any, _index, style) => (
                         <div style={style} className="pb-2">
-                          <div className="flex h-[116px] flex-col rounded-lg border border-amber-500/20 bg-amber-500/10 p-3">
+                          <div className="flex h-[148px] flex-col rounded-lg border border-amber-500/20 bg-amber-500/10 p-3">
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 truncate text-sm font-medium text-amber-100">
                                 {issue.title}
@@ -145,10 +145,13 @@ export default function EditorLeftUtilityPanel(props: any) {
                                 {issue.category}
                               </span>
                             </div>
-                            <div className="mt-1 max-h-12 overflow-hidden break-words text-xs leading-5 text-neutral-300">
+                            <div
+                              title={issue.detail}
+                              className="mt-1.5 min-h-0 flex-1 overflow-y-auto break-words pr-1 text-xs leading-5 text-neutral-300"
+                            >
                               {issue.detail}
                             </div>
-                            <div className="mt-auto flex items-center justify-between gap-2 text-[11px] text-neutral-500">
+                            <div className="mt-2 flex shrink-0 items-center justify-between gap-2 text-[11px] text-neutral-500">
                               <span>#{issue.id}</span>
                               <div className="flex min-w-0 items-center gap-2">
                                 <span className="truncate">

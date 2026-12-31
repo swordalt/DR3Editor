@@ -957,6 +957,8 @@ export const en = {
     deleteSelectedNotes: 'Delete all selected notes.',
     fields: 'Fields',
     commitField: 'Commit the current input.',
+    searchPlaceholder: 'Search hotkeys or actions...',
+    noResults: 'No matching hotkeys found.',
   },
 } as const;
 

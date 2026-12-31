@@ -320,7 +320,14 @@ export class SongClock {
   /** Current playback time: what is audible right now, smoothed for per-frame reads. */
   getTime() {
     if (!this.playing) return this.pausedAt;
-    const raw = this.getRawTime();
+    const elapsed = this.ctx.currentTime - this.startedAtCtx - this.latency;
+    if (elapsed <= 0) {
+      // Wait cleanly at startedAtPlayback during the scheduling lead-in / context resume
+      // so playback never jumps backwards from the paused or aligned position.
+      this.smoothTime = null;
+      return this.startedAtPlayback;
+    }
+    const raw = this.startedAtPlayback + elapsed * this.rate;
     const perf = performance.now() / 1000;
     const prev = this.smoothTime;
     if (prev === null) {
@@ -340,11 +347,6 @@ export class SongClock {
     this.smoothTime = next;
     this.smoothPerf = perf;
     return next;
-  }
-
-  /** Unsmoothed playback time, stepping with the audio callback. */
-  private getRawTime() {
-    return Math.max(0, this.startedAtPlayback + (this.ctx.currentTime - this.startedAtCtx - this.latency) * this.rate);
   }
 
   /** Position inside the decoded buffer minus the encoder delay (= song ms for DR3 charts) in seconds. */

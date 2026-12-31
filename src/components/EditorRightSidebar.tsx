@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AlignCenterHorizontal, ChevronDown, ChevronLeft, ChevronRight, FlipHorizontal, X } from 'lucide-react';
 import CommitInput from './CommitInput';
+import NoteTypeSwatch from './NoteTypeSwatch';
 import { AVAILABLE_NOTE_TYPES, NOTE_TYPES, UNKNOWN_NOTE_TYPE, isOfficialNoteSpeedLockedType } from '../constants/editorConstants';
 import { APPEAR_MODE_OPTIONS } from '../editor/editorViewConstants';
 import { formatHistoryNumber } from '../editor/editorHistory';
@@ -20,6 +21,8 @@ interface PropertySelectProps<TValue extends string> {
   openMenuId: string | null;
   setOpenMenuId: (id: string | null) => void;
   onChange: (value: TValue) => void;
+  direction?: 'down' | 'up';
+  fallbackLabel?: string;
 }
 
 function PropertySelect<TValue extends string>({
@@ -29,9 +32,13 @@ function PropertySelect<TValue extends string>({
   openMenuId,
   setOpenMenuId,
   onChange,
+  direction = 'down',
+  fallbackLabel,
 }: PropertySelectProps<TValue>) {
-  const selectedOption = options.find(option => option.id === value) ?? options[0];
+  const selectedOption = options.find(option => option.id === value);
   const isOpen = openMenuId === id;
+  const displayLabel = selectedOption?.label ?? fallbackLabel ?? value;
+  const isUp = direction === 'up';
 
   return (
     <div className={`relative ${isOpen ? 'z-30' : 'z-0'}`}>
@@ -42,11 +49,20 @@ function PropertySelect<TValue extends string>({
         onClick={() => setOpenMenuId(isOpen ? null : id)}
         className="flex min-h-9 w-full items-center justify-between gap-2 rounded border border-neutral-700 bg-neutral-800 px-2.5 py-2 text-left text-sm text-neutral-100 outline-none transition-colors hover:border-neutral-600 hover:bg-neutral-700 focus:border-indigo-500"
       >
-        <span className="min-w-0 truncate">{selectedOption?.label ?? value}</span>
-        <ChevronDown className={`h-4 w-4 shrink-0 text-neutral-500 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+        <span className="min-w-0 truncate">{displayLabel}</span>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-neutral-500 transition-transform ${
+            isOpen ? (isUp ? 'rotate-0' : 'rotate-180') : (isUp ? 'rotate-180' : '')
+          }`}
+        />
       </button>
       {isOpen && (
-        <div role="listbox" className={`absolute left-0 right-0 top-full z-50 mt-2 max-h-64 overflow-y-auto ${menuSurfaceClassName}`}>
+        <div
+          role="listbox"
+          className={`absolute left-0 right-0 z-50 max-h-64 overflow-y-auto ${
+            isUp ? 'bottom-full mb-2' : 'top-full mt-2'
+          } ${menuSurfaceClassName}`}
+        >
           {options.map(option => (
             <button
               key={option.id}
@@ -62,6 +78,88 @@ function PropertySelect<TValue extends string>({
               {option.label}
             </button>
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface NoteTypeSelectProps {
+  id: string;
+  value: number;
+  openMenuId: string | null;
+  setOpenMenuId: (id: string | null) => void;
+  onChange: (type: number) => void;
+  unknownLabel: string;
+}
+
+function NoteTypeSelect({
+  id,
+  value,
+  openMenuId,
+  setOpenMenuId,
+  onChange,
+  unknownLabel,
+}: NoteTypeSelectProps) {
+  const [hoveredType, setHoveredType] = useState<number | null>(null);
+  const isOpen = openMenuId === id;
+  const formatLabel = (type: number) => `${type} - ${NOTE_TYPES[type]?.name || unknownLabel}`;
+  const previewType = hoveredType ?? value;
+
+  return (
+    <div className={`relative ${isOpen ? 'z-30' : 'z-0'}`}>
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        onClick={() => {
+          setHoveredType(null);
+          setOpenMenuId(isOpen ? null : id);
+        }}
+        className="flex min-h-9 w-full items-center justify-between gap-2 rounded border border-neutral-700 bg-neutral-800 px-2.5 py-2 text-left text-sm text-neutral-100 outline-none transition-colors hover:border-neutral-600 hover:bg-neutral-700 focus:border-indigo-500"
+      >
+        <span className="min-w-0 truncate">{formatLabel(value)}</span>
+        <ChevronDown className={`h-4 w-4 shrink-0 text-neutral-500 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+      </button>
+      {isOpen && (
+        <div
+          role="listbox"
+          aria-label={formatLabel(value)}
+          onMouseLeave={() => setHoveredType(null)}
+          className={`absolute left-0 right-0 top-full z-50 mt-2 p-2 ${menuSurfaceClassName}`}
+        >
+          <div className="mb-2 truncate rounded bg-neutral-900/90 px-2 py-1 text-xs font-medium text-neutral-200">
+            {formatLabel(previewType)}
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {AVAILABLE_NOTE_TYPES.map((type) => {
+              const isSelected = type === value;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  title={formatLabel(type)}
+                  onMouseEnter={() => setHoveredType(type)}
+                  onFocus={() => setHoveredType(type)}
+                  onClick={() => {
+                    onChange(type);
+                    setHoveredType(null);
+                    setOpenMenuId(null);
+                  }}
+                  className={`flex flex-col items-center gap-0.5 rounded p-1 transition-colors ${
+                    isSelected
+                      ? 'bg-indigo-500/20 ring-1 ring-indigo-400'
+                      : 'hover:bg-neutral-800'
+                  }`}
+                >
+                  <NoteTypeSwatch type={type} className="h-7 w-7" />
+                  <span className="font-mono text-[10px] leading-none text-neutral-400">{type}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
@@ -101,12 +199,6 @@ export default function EditorRightSidebar(props: any) {
   } = props;
   const text = useTranslations();
   const [openPropertyMenuId, setOpenPropertyMenuId] = useState<string | null>(null);
-  const noteTypeOptions = useMemo<Array<PropertySelectOption<string>>>(() => (
-    AVAILABLE_NOTE_TYPES.map(type => ({
-      id: String(type),
-      label: `${type} - ${NOTE_TYPES[type]?.name || UNKNOWN_NOTE_TYPE.name}`,
-    }))
-  ), []);
   const appearModeOptions = useMemo<Array<PropertySelectOption<string>>>(() => (
     APPEAR_MODE_OPTIONS.map(appearMode => ({
       id: appearMode,
@@ -176,10 +268,7 @@ export default function EditorRightSidebar(props: any) {
 
                   <div className="rounded-lg border border-neutral-800 bg-neutral-950/40 p-3">
                     <div className="flex items-center gap-3">
-                      <div
-                        className="h-8 w-8 rounded border border-neutral-700"
-                        style={{ backgroundColor: NOTE_TYPES[selectedSingleNote.type]?.color || UNKNOWN_NOTE_TYPE.color }}
-                      />
+                      <NoteTypeSwatch type={selectedSingleNote.type} />
                       <div className="min-w-0">
                         <div className="truncate text-sm font-medium text-neutral-200">
                           {NOTE_TYPES[selectedSingleNote.type]?.name || UNKNOWN_NOTE_TYPE.name}
@@ -191,13 +280,13 @@ export default function EditorRightSidebar(props: any) {
 
                   <label className="block">
                     <span className="mb-1 block text-xs text-neutral-400">{text.sidebar.type}</span>
-                    <PropertySelect
+                    <NoteTypeSelect
                       id="note-type"
-                      value={String(selectedSingleNote.type)}
-                      options={noteTypeOptions}
+                      value={selectedSingleNote.type}
                       openMenuId={openPropertyMenuId}
                       setOpenMenuId={setOpenPropertyMenuId}
-                      onChange={(value) => updateSelectedNote({ type: Number(value) })}
+                      onChange={(type) => updateSelectedNote({ type })}
+                      unknownLabel={text.sidebar.unknown}
                     />
                   </label>
 
@@ -300,6 +389,7 @@ export default function EditorRightSidebar(props: any) {
                       options={appearModeOptions}
                       openMenuId={openPropertyMenuId}
                       setOpenMenuId={setOpenPropertyMenuId}
+                      direction="up"
                       onChange={(nextAppearMode) => {
                         updateSelectedNote({
                           appearMode: nextAppearMode === 'none'
@@ -390,10 +480,7 @@ export default function EditorRightSidebar(props: any) {
                 <div className={tutorialFocusedIndicatorClassName}>
                   <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">{text.sidebar.selectedNote}</div>
                   <div className="flex items-center gap-3">
-                    <div
-                      className="flex h-8 w-8 items-center justify-center rounded border border-neutral-700 shadow-sm"
-                      style={{ backgroundColor: NOTE_TYPES[selectedNoteType]?.color || '#3b82f6' }}
-                    />
+                    <NoteTypeSwatch type={selectedNoteType} />
                     <div className="flex min-w-0 flex-col">
                       <span className="truncate text-sm font-medium text-neutral-300">{NOTE_TYPES[selectedNoteType]?.name || text.sidebar.unknown} ({selectedNoteType})</span>
                       <span className="text-xs text-neutral-400">{formatTranslation(text.sidebar.widthValue, { width: noteWidth })}</span>

@@ -157,53 +157,22 @@ export default function EditorFilePreviewModal({
 
         <div className="relative min-h-0 flex-1 overflow-auto p-4">
           {isChartPreview && (
-            <div className="relative">
-              <div className={`grid min-h-96 grid-cols-[3rem_minmax(0,1fr)] overflow-hidden rounded-lg border bg-neutral-900/70 font-mono text-xs leading-relaxed transition-colors ${
-                chartTextError ? 'border-red-500' : 'border-neutral-800'
-              }`}>
-                <pre className="select-none overflow-hidden border-r border-neutral-800 bg-neutral-950/70 p-3 text-right text-neutral-600">
-                  {getLineNumbers(draftTextContent)}
-                </pre>
-                <textarea
-                  ref={chartTextAreaRef}
-                  value={draftTextContent}
-                  spellCheck={false}
-                  onChange={(event) => {
-                    setDraftTextContent(event.target.value);
-                    setChartTextError(null);
-                  }}
-                  className="min-h-96 w-full resize-none overflow-auto bg-transparent p-3 text-neutral-200 outline-none transition-colors focus:bg-neutral-900/40"
-                />
-              </div>
-              {chartTextError && (
-                <div className="mt-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
-                  {formatTranslation(text.filePreview.lineError, {
-                    lineNumber: chartTextError.lineNumber,
-                    message: chartTextError.message,
-                  })}
-                </div>
-              )}
-              {hasChartTextChanges && (
-                <div className="sticky bottom-0 mt-3 flex items-center justify-between gap-3 rounded-lg border border-neutral-700 bg-neutral-950/95 p-3 shadow-xl">
-                  <span className="min-w-0 text-xs text-neutral-400">{text.filePreview.unsavedChartEdits}</span>
-                  <div className="flex shrink-0 gap-2">
-                    <button
-                      type="button"
-                      onClick={handleDiscardChartChanges}
-                      className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white"
-                    >
-                      {text.common.discard}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSaveChartChanges}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
-                    >
-                      {text.common.save}
-                    </button>
-                  </div>
-                </div>
-              )}
+            <div className={`grid min-h-96 grid-cols-[3rem_minmax(0,1fr)] overflow-hidden rounded-lg border bg-neutral-900/70 font-mono text-xs leading-relaxed transition-colors ${
+              chartTextError ? 'border-red-500' : 'border-neutral-800'
+            }`}>
+              <pre className="select-none overflow-hidden border-r border-neutral-800 bg-neutral-950/70 p-3 text-right text-neutral-600">
+                {getLineNumbers(draftTextContent)}
+              </pre>
+              <textarea
+                ref={chartTextAreaRef}
+                value={draftTextContent}
+                spellCheck={false}
+                onChange={(event) => {
+                  setDraftTextContent(event.target.value);
+                  setChartTextError(null);
+                }}
+                className="min-h-96 w-full resize-none overflow-auto bg-transparent p-3 text-neutral-200 outline-none transition-colors focus:bg-neutral-900/40"
+              />
             </div>
           )}
 
@@ -269,6 +238,40 @@ export default function EditorFilePreviewModal({
             </div>
           )}
         </div>
+
+        {isChartPreview && (chartTextError || hasChartTextChanges) && (
+          <div className="shrink-0 space-y-2 border-t border-neutral-800 bg-neutral-950/95 px-4 py-3">
+            {chartTextError && (
+              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                {formatTranslation(text.filePreview.lineError, {
+                  lineNumber: chartTextError.lineNumber,
+                  message: chartTextError.message,
+                })}
+              </div>
+            )}
+            {hasChartTextChanges && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="min-w-0 text-xs text-neutral-400">{text.filePreview.unsavedChartEdits}</span>
+                <div className="flex shrink-0 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDiscardChartChanges}
+                    className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white"
+                  >
+                    {text.common.discard}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveChartChanges}
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
+                  >
+                    {text.common.save}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
           </motion.div>
         </motion.div>
       )}

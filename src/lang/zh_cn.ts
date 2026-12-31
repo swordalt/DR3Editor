@@ -957,5 +957,7 @@ export const zh_cn = {
     deleteSelectedNotes: '删除所有选中的音符。',
     fields: '输入框',
     commitField: '提交当前输入。',
+    searchPlaceholder: '搜索快捷键或操作...',
+    noResults: '未找到匹配的快捷键。',
   },
 } as const;

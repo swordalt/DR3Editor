@@ -6,7 +6,7 @@ import EditorFilePreviewModal from './components/EditorFilePreviewModal';
 import type { NoteMultiEditCondition, NoteMultiEditRequest, NoteMultiEditResult } from './components/EditorNoteMultiEditModal';
 import type { CameraRotationToolRequest, CameraRotationToolResult } from './components/EditorCameraRotationToolModal';
 import { formatCameraRotationAngle, sampleCameraRotationEvents } from './editor/cameraRotationEvents';
-import { NOTE_TYPES, AVAILABLE_NOTE_TYPES, HOLD_CONNECTOR_TYPES, HOLD_CENTER_TYPES, HOLD_END_TYPES, HOLD_START_TYPES, UNKNOWN_NOTE_TYPE, canTypeHaveParent, getConnectorFill, shouldOmitParentForType } from './constants/editorConstants';
+import { NOTE_TYPES, AVAILABLE_NOTE_TYPES, HOLD_CONNECTOR_TYPES, HOLD_CENTER_TYPES, HOLD_END_TYPES, HOLD_START_TYPES, UNKNOWN_NOTE_TYPE, canTypeHaveParent, getConnectorFill, getEditorNumberedNoteLabel, isArrowFlickType, shouldOmitParentForType } from './constants/editorConstants';
 import type { BpmChange, EditorFormData, EditorMode, Note, ProjectData, SelectionBox, SpeedChange, TimedBpmChange } from './types/editorTypes';
 import type { ExportFormat } from './types/exportTypes';
 import { createExportZipInWorker, warmExportWorker } from './utils/exportWorkerClient';
@@ -234,13 +234,6 @@ const getNativeHoldConnectorSpriteColors = (connectorType: number) => (
   NATIVE_HOLD_CONNECTOR_SPRITE_COLORS[connectorType]
   || { body: '#636363', outline: '#ffffff' }
 );
-const isArrowFlickType = (type: number) => type >= 13 && type <= 16;
-const EDITOR_NUMBERED_NOTE_LABELS: Record<number, string> = {
-  25: '2',
-  26: '3',
-  27: '4',
-};
-const getEditorNumberedNoteLabel = (type: number) => EDITOR_NUMBERED_NOTE_LABELS[type];
 
 const findFirstBeatIndexedEntry = <T,>(entries: BeatIndexedEntry<T>[], beat: number) => {
   let low = 0;
@@ -827,14 +820,15 @@ export default function Editor({
 
     const clock = songClockRef.current;
     const offsetSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
+    const liveChartTime = isPreviewModeRef.current && clock?.isPlaying ? clock.getTime() : chartTime;
     const setText = (ref: React.RefObject<HTMLSpanElement | null>, value: string) => {
       if (ref.current) {
         ref.current.textContent = value;
       }
     };
 
-    setText(devStatsRefs.chartTime, `${chartTime.toFixed(3)}s`);
-    setText(devStatsRefs.measure, formatTimelineMeasureProgress(chartTime));
+    setText(devStatsRefs.chartTime, `${liveChartTime.toFixed(3)}s`);
+    setText(devStatsRefs.measure, formatTimelineMeasureProgress(liveChartTime));
     const mediaTime = clock ? clock.getTime() - offsetSeconds : null;
     setText(devStatsRefs.mediaTime, mediaTime === null ? '-' : `${mediaTime.toFixed(3)}s`);
 
@@ -844,7 +838,7 @@ export default function Editor({
     if (mediaTime === null || !clock?.isPlaying) {
       setText(devStatsRefs.syncDrift, '-');
     } else {
-      const driftMs = (chartTime - (mediaTime + offsetSeconds)) * 1000;
+      const driftMs = (liveChartTime - (mediaTime + offsetSeconds)) * 1000;
       setText(devStatsRefs.syncDrift, `${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms`);
     }
     setText(devStatsRefs.playbackSpeed, `${stateRef.current.playbackSpeed}x`);
@@ -903,6 +897,14 @@ export default function Editor({
       renderedObjectsRef.current = 0;
     }
   }, [isFpsCounterHovered]);
+
+  useEffect(() => {
+    if (!isDevModeEnabled || !isFpsCounterHovered) return;
+    const tick = () => updateDevStats(stateRef.current.currentTime);
+    tick();
+    const intervalId = window.setInterval(tick, 100);
+    return () => window.clearInterval(intervalId);
+  }, [isDevModeEnabled, isFpsCounterHovered, isPreviewMode, offset]);
 
   useEffect(() => {
     shouldUpdateLiveStatsRef.current = shouldShowChartStatistics;
@@ -2184,7 +2186,17 @@ export default function Editor({
     );
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
+      const target = e.target;
+      const isTextEditableTarget = (
+        target instanceof HTMLTextAreaElement
+        || target instanceof HTMLSelectElement
+        || (target instanceof HTMLElement && target.isContentEditable)
+        || (
+          target instanceof HTMLInputElement
+          && !['range', 'checkbox', 'radio', 'button', 'submit', 'reset'].includes(target.type)
+        )
+      );
+      if (isTextEditableTarget) return;
 
       const key = e.key.toLowerCase();
       const canUseAnyKeyboardShortcut = canUseTutorialOperation('keyboardShortcuts');
@@ -6720,6 +6732,7 @@ export default function Editor({
         onPerformanceStatsMouseEnter={() => {
           shouldCountRenderedObjectsRef.current = true;
           setIsFpsCounterHovered(true);
+          updateDevStats(stateRef.current.currentTime);
           drawGrid();
           updateRenderedObjectsDisplay(true);
         }}

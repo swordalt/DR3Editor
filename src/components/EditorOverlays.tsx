@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction, UIEvent } from 'react';
-import { CheckCircle2, ChevronRight, Loader2, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Loader2, Search, X, XCircle } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type {
   Dr3FpPreviewFailureKind,
@@ -287,7 +287,7 @@ function SettingsToggle({
   onToggle,
 }: SettingsToggleProps) {
   return (
-    <div className="rounded-2xl border border-white/10 bg-neutral-950/60 p-4">
+    <div className="py-3 first:pt-0 last:pb-0">
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-white">{label}</p>
@@ -374,11 +374,63 @@ export default function EditorOverlays({
 }: EditorOverlaysProps) {
   const text = useTranslations();
   const [isDr3FpPreviewLogOpen, setIsDr3FpPreviewLogOpen] = useState(true);
-  const closeSettings = () => {
-    setIsSettingsOpen(false);
+  const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSectionId>('safety');
+  const [hotkeyQuery, setHotkeyQuery] = useState('');
+  const settingsScrollRef = useRef<HTMLDivElement>(null);
+  const settingsScrollTopRef = useRef(0);
+  const closeSettingsMenus = () => {
     setIsLanguageMenuOpen(false);
     setIsStatisticsRefreshRateMenuOpen(false);
     setIsSelectionTypeMenuOpen(false);
+  };
+  const closeSettings = () => {
+    if (settingsScrollRef.current) {
+      settingsScrollTopRef.current = settingsScrollRef.current.scrollTop;
+    }
+    setIsSettingsOpen(false);
+    closeSettingsMenus();
+  };
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    const savedScrollTop = settingsScrollTopRef.current;
+    const frameId = window.requestAnimationFrame(() => {
+      if (settingsScrollRef.current) {
+        settingsScrollRef.current.scrollTop = savedScrollTop;
+      }
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [isSettingsOpen]);
+  const selectSettingsSection = (section: SettingsSectionId) => {
+    setActiveSettingsSection(section);
+    closeSettingsMenus();
+    const target = settingsScrollRef.current?.querySelector<HTMLElement>(`#settings-section-${section}`);
+    if (target) {
+      target.scrollIntoView({ behavior: isAnimationDisabled ? 'auto' : 'smooth', block: 'start' });
+    }
+  };
+  const handleSettingsScroll = (event: UIEvent<HTMLDivElement>) => {
+    const container = event.currentTarget;
+    settingsScrollTopRef.current = container.scrollTop;
+    const containerTop = container.getBoundingClientRect().top;
+    let closestSection: SettingsSectionId = settingsSections[0];
+    let closestDistance = Number.POSITIVE_INFINITY;
+    for (const section of settingsSections) {
+      const element = container.querySelector<HTMLElement>(`#settings-section-${section}`);
+      if (!element) continue;
+      const offset = element.getBoundingClientRect().top - containerTop;
+      const distance = offset <= 24 ? Math.abs(offset) : offset + 1000;
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        closestSection = section;
+      }
+    }
+    if (closestSection !== activeSettingsSection) {
+      setActiveSettingsSection(closestSection);
+    }
+  };
+  const closeHotkeys = () => {
+    setIsHelpOpen(false);
+    setHotkeyQuery('');
   };
 
   const settingsSections = useMemo<SettingsSectionId[]>(() => [
@@ -389,20 +441,32 @@ export default function EditorOverlays({
     'audio',
     'experimental',
   ], []);
+  const settingsSectionLabels: Record<SettingsSectionId, string> = {
+    safety: text.overlays.safety,
+    editing: text.overlays.editing,
+    performance: text.overlays.performance,
+    appearance: text.overlays.appearance,
+    audio: text.overlays.audio,
+    experimental: text.overlays.experimental,
+  };
   const overlayClassName = getOverlayClassName(isBackdropBlurDisabled, isAnimationDisabled, '');
   const overlayMotionProps = getOverlayMotionProps(isAnimationDisabled);
   const dialogMotionProps = getDialogMotionProps(isAnimationDisabled);
-  const hotkeyRows = useMemo<HotkeyRow[]>(() => (
-    getEditorKeybindGroups(text).flatMap(group => [
-      { kind: 'group' as const, groupTitle: group.title },
-      ...group.bindings.map(binding => ({
-        kind: 'binding' as const,
-        groupTitle: group.title,
-        keys: binding.keys,
-        description: binding.description,
-      })),
-    ])
-  ), [text]);
+  const filteredHotkeyGroups = useMemo(() => {
+    const query = hotkeyQuery.trim().toLowerCase();
+    return getEditorKeybindGroups(text)
+      .map((group) => {
+        if (!query || group.title.toLowerCase().includes(query)) {
+          return group;
+        }
+        const bindings = group.bindings.filter((binding) => (
+          binding.description.toLowerCase().includes(query)
+          || binding.keys.some((key) => key.toLowerCase().includes(query))
+        ));
+        return bindings.length > 0 ? { ...group, bindings } : null;
+      })
+      .filter((group): group is NonNullable<typeof group> => group !== null);
+  }, [hotkeyQuery, text]);
 
   const renderHotkeyRow = (row: HotkeyRow) => {
     if (row.kind === 'group') {
@@ -455,22 +519,20 @@ export default function EditorOverlays({
     if (section === 'editing') {
       return (
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-          <div className="mb-5 flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-white">{text.overlays.editing}</h3>
-              <p className="mt-1 text-xs text-neutral-500">{text.overlays.editingDescription}</p>
-            </div>
+          <div className="mb-3">
+            <h3 className="text-sm font-semibold text-white">{text.overlays.editing}</h3>
+            <p className="mt-1 text-xs text-neutral-500">{text.overlays.editingDescription}</p>
           </div>
 
-          <SettingsToggle
-            label={text.overlays.invertScrollDirection}
-            description={text.overlays.invertScrollDirectionDescription}
-            isEnabled={isScrollDirectionInverted}
-            ariaLabel={text.overlays.toggleInvertScrollDirection}
-            onToggle={() => setIsScrollDirectionInverted((current) => !current)}
-          />
+          <div className="divide-y divide-white/10">
+            <SettingsToggle
+              label={text.overlays.invertScrollDirection}
+              description={text.overlays.invertScrollDirectionDescription}
+              isEnabled={isScrollDirectionInverted}
+              ariaLabel={text.overlays.toggleInvertScrollDirection}
+              onToggle={() => setIsScrollDirectionInverted((current) => !current)}
+            />
 
-          <div className="mt-4">
             <SettingsToggle
               label={text.overlays.adjustTimingChangeIndicators}
               description={text.overlays.adjustTimingChangeIndicatorsDescription}
@@ -478,9 +540,7 @@ export default function EditorOverlays({
               ariaLabel={text.overlays.toggleAdjustTimingChangeIndicators}
               onToggle={() => setAreTimingChangeIndicatorsAdjusted((current) => !current)}
             />
-          </div>
 
-          <div className="mt-4">
             <SettingsToggle
               label={text.overlays.editorJudgementGlow}
               description={text.overlays.editorJudgementGlowDescription}
@@ -488,55 +548,55 @@ export default function EditorOverlays({
               ariaLabel={text.overlays.toggleEditorJudgementGlow}
               onToggle={() => setIsEditorJudgementGlowEnabled((current) => !current)}
             />
-          </div>
 
-          <div className={`relative mt-4 rounded-2xl border border-white/10 bg-neutral-950/60 p-4 ${isSelectionTypeMenuOpen ? 'z-20' : 'z-0'}`}>
-            <div className="mb-3">
-              <p className="text-sm font-medium text-white">{text.overlays.selectionType}</p>
-              <p className="mt-1 text-xs leading-5 text-neutral-500">
-                {text.overlays.selectionTypeDescription}
-              </p>
-            </div>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsLanguageMenuOpen(false);
-                  setIsStatisticsRefreshRateMenuOpen(false);
-                  setIsSelectionTypeMenuOpen(current => !current);
-                }}
-                className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-neutral-900 px-3 py-2 text-left text-sm text-neutral-200 outline-none transition-colors hover:bg-neutral-800 focus:border-indigo-500"
-                aria-haspopup="menu"
-                aria-expanded={isSelectionTypeMenuOpen}
-              >
-                <span>{text.options.selectionTypes[selectionType]}</span>
-                <ChevronRight className={`h-4 w-4 text-neutral-500 transition-transform ${isSelectionTypeMenuOpen ? 'rotate-90' : ''}`} />
-              </button>
-              {isSelectionTypeMenuOpen && (
-                <div
-                  className={`absolute left-0 right-0 top-full z-50 mt-2 ${menuSurfaceClassName}`}
-                  role="menu"
+            <div className={`relative py-3 last:pb-0 ${isSelectionTypeMenuOpen ? 'z-20' : 'z-0'}`}>
+              <div className="mb-2.5">
+                <p className="text-sm font-medium text-white">{text.overlays.selectionType}</p>
+                <p className="mt-1 text-xs leading-5 text-neutral-500">
+                  {text.overlays.selectionTypeDescription}
+                </p>
+              </div>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsLanguageMenuOpen(false);
+                    setIsStatisticsRefreshRateMenuOpen(false);
+                    setIsSelectionTypeMenuOpen(current => !current);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-neutral-900 px-3 py-2 text-left text-sm text-neutral-200 outline-none transition-colors hover:bg-neutral-800 focus:border-indigo-500"
+                  aria-haspopup="menu"
+                  aria-expanded={isSelectionTypeMenuOpen}
                 >
-                  {SELECTION_TYPE_OPTIONS.map((nextSelectionType) => (
-                    <button
-                      key={nextSelectionType}
-                      type="button"
-                      onClick={() => {
-                        setSelectionType(nextSelectionType);
-                        setIsSelectionTypeMenuOpen(false);
-                      }}
-                      className={`w-full rounded px-3 py-2 text-left text-sm transition-colors ${
-                        selectionType === nextSelectionType
-                          ? 'bg-indigo-500/20 text-indigo-200'
-                          : 'text-neutral-200 hover:bg-neutral-800'
-                      }`}
-                      role="menuitem"
-                    >
-                      {text.options.selectionTypes[nextSelectionType]}
-                    </button>
-                  ))}
-                </div>
-              )}
+                  <span>{text.options.selectionTypes[selectionType]}</span>
+                  <ChevronRight className={`h-4 w-4 text-neutral-500 transition-transform ${isSelectionTypeMenuOpen ? 'rotate-90' : ''}`} />
+                </button>
+                {isSelectionTypeMenuOpen && (
+                  <div
+                    className={`absolute left-0 right-0 top-full z-50 mt-2 ${menuSurfaceClassName}`}
+                    role="menu"
+                  >
+                    {SELECTION_TYPE_OPTIONS.map((nextSelectionType) => (
+                      <button
+                        key={nextSelectionType}
+                        type="button"
+                        onClick={() => {
+                          setSelectionType(nextSelectionType);
+                          setIsSelectionTypeMenuOpen(false);
+                        }}
+                        className={`w-full rounded px-3 py-2 text-left text-sm transition-colors ${
+                          selectionType === nextSelectionType
+                            ? 'bg-indigo-500/20 text-indigo-200'
+                            : 'text-neutral-200 hover:bg-neutral-800'
+                        }`}
+                        role="menuitem"
+                      >
+                        {text.options.selectionTypes[nextSelectionType]}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </section>
@@ -546,65 +606,65 @@ export default function EditorOverlays({
     if (section === 'appearance') {
       return (
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-          <div className="mb-5 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold text-white">{text.overlays.appearance}</h3>
               <p className="mt-1 text-xs text-neutral-500">{text.overlays.appearanceDescription}</p>
             </div>
           </div>
 
-          <div className={`relative rounded-2xl border border-white/10 bg-neutral-950/60 p-4 ${isLanguageMenuOpen ? 'z-20' : 'z-0'}`}>
-            <div className="mb-3">
-              <p className="text-sm font-medium text-white">{text.overlays.language}</p>
-              <p className="mt-1 text-xs leading-5 text-neutral-500">
-                {text.overlays.languageDescription}
-              </p>
-            </div>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsSelectionTypeMenuOpen(false);
-                  setIsStatisticsRefreshRateMenuOpen(false);
-                  setIsLanguageMenuOpen(current => !current);
-                }}
-                className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-neutral-900 px-3 py-2 text-left text-sm text-neutral-200 outline-none transition-colors hover:bg-neutral-800 focus:border-indigo-500"
-                aria-label={text.overlays.chooseLanguage}
-                aria-haspopup="menu"
-                aria-expanded={isLanguageMenuOpen}
-              >
-                <span>{LANGUAGE_OPTIONS.find(option => option.id === language)?.label ?? language}</span>
-                <ChevronRight className={`h-4 w-4 text-neutral-500 transition-transform ${isLanguageMenuOpen ? 'rotate-90' : ''}`} />
-              </button>
-              {isLanguageMenuOpen && (
-                <div
-                  className={`absolute left-0 right-0 top-full z-50 mt-2 ${menuSurfaceClassName}`}
-                  role="menu"
+          <div className="divide-y divide-white/10">
+            <div className={`relative py-3 first:pt-0 last:pb-0 ${isLanguageMenuOpen ? 'z-20' : 'z-0'}`}>
+              <div className="mb-2.5">
+                <p className="text-sm font-medium text-white">{text.overlays.language}</p>
+                <p className="mt-1 text-xs leading-5 text-neutral-500">
+                  {text.overlays.languageDescription}
+                </p>
+              </div>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSelectionTypeMenuOpen(false);
+                    setIsStatisticsRefreshRateMenuOpen(false);
+                    setIsLanguageMenuOpen(current => !current);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-neutral-900 px-3 py-2 text-left text-sm text-neutral-200 outline-none transition-colors hover:bg-neutral-800 focus:border-indigo-500"
+                  aria-label={text.overlays.chooseLanguage}
+                  aria-haspopup="menu"
+                  aria-expanded={isLanguageMenuOpen}
                 >
-                  {LANGUAGE_OPTIONS.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      onClick={() => {
-                        setLanguage(option.id);
-                        setIsLanguageMenuOpen(false);
-                      }}
-                      className={`w-full rounded px-3 py-2 text-left text-sm transition-colors ${
-                        language === option.id
-                          ? 'bg-indigo-500/20 text-indigo-200'
-                          : 'text-neutral-200 hover:bg-neutral-800'
-                      }`}
-                      role="menuitem"
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+                  <span>{LANGUAGE_OPTIONS.find(option => option.id === language)?.label ?? language}</span>
+                  <ChevronRight className={`h-4 w-4 text-neutral-500 transition-transform ${isLanguageMenuOpen ? 'rotate-90' : ''}`} />
+                </button>
+                {isLanguageMenuOpen && (
+                  <div
+                    className={`absolute left-0 right-0 top-full z-50 mt-2 ${menuSurfaceClassName}`}
+                    role="menu"
+                  >
+                    {LANGUAGE_OPTIONS.map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => {
+                          setLanguage(option.id);
+                          setIsLanguageMenuOpen(false);
+                        }}
+                        className={`w-full rounded px-3 py-2 text-left text-sm transition-colors ${
+                          language === option.id
+                            ? 'bg-indigo-500/20 text-indigo-200'
+                            : 'text-neutral-200 hover:bg-neutral-800'
+                        }`}
+                        role="menuitem"
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="mt-4">
             <SettingsToggle
               label={text.overlays.disableBlurEffects}
               description={text.overlays.disableBlurEffectsDescription}
@@ -612,9 +672,7 @@ export default function EditorOverlays({
               ariaLabel={text.overlays.toggleBlurEffects}
               onToggle={() => setIsBackdropBlurDisabled((current) => !current)}
             />
-          </div>
 
-          <div className="mt-4">
             <SettingsToggle
               label={text.overlays.disableAnimations}
               description={text.overlays.disableAnimationsDescription}
@@ -630,15 +688,15 @@ export default function EditorOverlays({
     if (section === 'audio') {
       return (
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-          <div className="mb-5 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold text-white">{text.overlays.audio}</h3>
               <p className="mt-1 text-xs text-neutral-500">{text.overlays.audioDescription}</p>
             </div>
           </div>
 
-          <div className="space-y-5">
-            <div className="block">
+          <div className="divide-y divide-white/10">
+            <div className="block py-3 first:pt-0 last:pb-0">
               <div className="mb-2 flex items-center justify-between text-sm">
                 <span className="text-neutral-300">{text.overlays.audioCalibration}</span>
                 <div className="flex items-center gap-2">
@@ -669,7 +727,7 @@ export default function EditorOverlays({
               <p className="mt-2 text-xs text-neutral-500">{text.overlays.audioCalibrationDescription}</p>
             </div>
 
-            <label className="block">
+            <label className="block py-3 first:pt-0 last:pb-0">
               <div className="mb-2 flex items-center justify-between text-sm">
                 <span className="text-neutral-300">{text.overlays.musicVolume}</span>
                 <span className="font-mono text-xs text-neutral-500">{Math.round(musicVolume * 100)}%</span>
@@ -685,7 +743,7 @@ export default function EditorOverlays({
               />
             </label>
 
-            <label className="block">
+            <label className="block py-3 first:pt-0 last:pb-0">
               <div className="mb-2 flex items-center justify-between text-sm">
                 <span className="text-neutral-300">{text.overlays.tapsVolume}</span>
                 <span className="font-mono text-xs text-neutral-500">{Math.round(tapSoundVolume * 100)}%</span>
@@ -702,7 +760,7 @@ export default function EditorOverlays({
               />
             </label>
 
-            <label className="block">
+            <label className="block py-3 first:pt-0 last:pb-0">
               <div className="mb-2 flex items-center justify-between text-sm">
                 <span className="text-neutral-300">{text.overlays.flicksVolume}</span>
                 <span className="font-mono text-xs text-neutral-500">{Math.round(flickSoundVolume * 100)}%</span>
@@ -726,68 +784,70 @@ export default function EditorOverlays({
     if (section === 'performance') {
       return (
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-          <div className="mb-5 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold text-white">{text.overlays.performance}</h3>
               <p className="mt-1 text-xs text-neutral-500">{text.overlays.performanceDescription}</p>
             </div>
           </div>
 
-          <SettingsToggle
-            label={text.overlays.vSync}
-            description={text.overlays.vSyncDescription}
-            isEnabled={isVSyncEnabled}
-            ariaLabel={text.overlays.toggleVSync}
-            onToggle={() => setIsVSyncEnabled((current) => !current)}
-          />
+          <div className="divide-y divide-white/10">
+            <SettingsToggle
+              label={text.overlays.vSync}
+              description={text.overlays.vSyncDescription}
+              isEnabled={isVSyncEnabled}
+              ariaLabel={text.overlays.toggleVSync}
+              onToggle={() => setIsVSyncEnabled((current) => !current)}
+            />
 
-          <div className={`relative mt-4 rounded-2xl border border-white/10 bg-neutral-950/60 p-4 ${isStatisticsRefreshRateMenuOpen ? 'z-20' : 'z-0'}`}>
-            <div className="mb-3">
-              <p className="text-sm font-medium text-white">{text.overlays.statisticsRefreshRate}</p>
-              <p className="mt-1 text-xs leading-5 text-neutral-500">
-                {text.overlays.statisticsRefreshRateDescription}
-              </p>
-            </div>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsLanguageMenuOpen(false);
-                  setIsSelectionTypeMenuOpen(false);
-                  setIsStatisticsRefreshRateMenuOpen(current => !current);
-                }}
-                className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-neutral-900 px-3 py-2 text-left font-mono text-sm text-neutral-200 outline-none transition-colors hover:bg-neutral-800 focus:border-indigo-500"
-                aria-haspopup="menu"
-                aria-expanded={isStatisticsRefreshRateMenuOpen}
-              >
-                <span>{statisticsRefreshRate}</span>
-                <ChevronRight className={`h-4 w-4 text-neutral-500 transition-transform ${isStatisticsRefreshRateMenuOpen ? 'rotate-90' : ''}`} />
-              </button>
-              {isStatisticsRefreshRateMenuOpen && (
-                <div
-                  className={`absolute left-0 right-0 top-full z-50 mt-2 ${menuSurfaceClassName}`}
-                  role="menu"
+            <div className={`relative py-3 first:pt-0 last:pb-0 ${isStatisticsRefreshRateMenuOpen ? 'z-20' : 'z-0'}`}>
+              <div className="mb-2.5">
+                <p className="text-sm font-medium text-white">{text.overlays.statisticsRefreshRate}</p>
+                <p className="mt-1 text-xs leading-5 text-neutral-500">
+                  {text.overlays.statisticsRefreshRateDescription}
+                </p>
+              </div>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsLanguageMenuOpen(false);
+                    setIsSelectionTypeMenuOpen(false);
+                    setIsStatisticsRefreshRateMenuOpen(current => !current);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-neutral-900 px-3 py-2 text-left font-mono text-sm text-neutral-200 outline-none transition-colors hover:bg-neutral-800 focus:border-indigo-500"
+                  aria-haspopup="menu"
+                  aria-expanded={isStatisticsRefreshRateMenuOpen}
                 >
-                  {STATISTICS_REFRESH_RATE_OPTIONS.map((refreshRate) => (
-                    <button
-                      key={refreshRate}
-                      type="button"
-                      onClick={() => {
-                        setStatisticsRefreshRate(refreshRate);
-                        setIsStatisticsRefreshRateMenuOpen(false);
-                      }}
-                      className={`w-full rounded px-3 py-2 text-left font-mono text-sm transition-colors ${
-                        statisticsRefreshRate === refreshRate
-                          ? 'bg-indigo-500/20 text-indigo-200'
-                          : 'text-neutral-200 hover:bg-neutral-800'
-                      }`}
-                      role="menuitem"
-                    >
-                      {refreshRate}
-                    </button>
-                  ))}
-                </div>
-              )}
+                  <span>{statisticsRefreshRate}</span>
+                  <ChevronRight className={`h-4 w-4 text-neutral-500 transition-transform ${isStatisticsRefreshRateMenuOpen ? 'rotate-90' : ''}`} />
+                </button>
+                {isStatisticsRefreshRateMenuOpen && (
+                  <div
+                    className={`absolute left-0 right-0 top-full z-50 mt-2 ${menuSurfaceClassName}`}
+                    role="menu"
+                  >
+                    {STATISTICS_REFRESH_RATE_OPTIONS.map((refreshRate) => (
+                      <button
+                        key={refreshRate}
+                        type="button"
+                        onClick={() => {
+                          setStatisticsRefreshRate(refreshRate);
+                          setIsStatisticsRefreshRateMenuOpen(false);
+                        }}
+                        className={`w-full rounded px-3 py-2 text-left font-mono text-sm transition-colors ${
+                          statisticsRefreshRate === refreshRate
+                            ? 'bg-indigo-500/20 text-indigo-200'
+                            : 'text-neutral-200 hover:bg-neutral-800'
+                        }`}
+                        role="menuitem"
+                      >
+                        {refreshRate}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </section>
@@ -796,22 +856,22 @@ export default function EditorOverlays({
 
     return (
       <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-        <div className="mb-5 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-white">{text.overlays.experimental}</h3>
             <p className="mt-1 text-xs text-neutral-500">{text.overlays.experimentalDescription}</p>
           </div>
         </div>
 
-        <SettingsToggle
-          label={text.overlays.dr3FpPreview}
-          description={text.overlays.dr3FpPreviewDescription}
-          isEnabled={isDr3FpPreviewEnabled}
-          ariaLabel={text.overlays.toggleDr3FpPreview}
-          onToggle={() => setIsDr3FpPreviewEnabled((current) => !current)}
-        />
+        <div className="divide-y divide-white/10">
+          <SettingsToggle
+            label={text.overlays.dr3FpPreview}
+            description={text.overlays.dr3FpPreviewDescription}
+            isEnabled={isDr3FpPreviewEnabled}
+            ariaLabel={text.overlays.toggleDr3FpPreview}
+            onToggle={() => setIsDr3FpPreviewEnabled((current) => !current)}
+          />
 
-        <div className="mt-4">
           <SettingsToggle
             label={text.overlays.devMode}
             description={text.overlays.devModeDescription}
@@ -819,9 +879,7 @@ export default function EditorOverlays({
             ariaLabel={text.overlays.toggleDevMode}
             onToggle={onToggleDevMode}
           />
-        </div>
 
-        <div className="mt-4">
           <SettingsToggle
             label={text.overlays.mergeHitEffects}
             description={text.overlays.mergeHitEffectsDescription}
@@ -830,7 +888,6 @@ export default function EditorOverlays({
             onToggle={onToggleMergeHitEffects}
           />
         </div>
-
       </section>
     );
   };
@@ -1077,37 +1134,79 @@ export default function EditorOverlays({
             role="dialog"
             aria-modal="true"
             aria-labelledby="settings-title"
-            className={`max-h-[85vh] min-h-[22rem] w-full max-w-2xl ${dialogSurfaceClassName}`}
+            className={`max-h-[85vh] min-h-[26rem] w-full max-w-4xl ${dialogSurfaceClassName}`}
             {...dialogMotionProps}
             onMouseDown={(e) => e.stopPropagation()}
           >
-            <div className={dialogHeaderClassName}>
-              <p className="text-xs font-semibold uppercase tracking-[0.3em] text-neutral-500">{text.overlays.editor}</p>
-              <h2 id="settings-title" className="mt-2 text-2xl font-semibold text-white">{text.editor.settings}</h2>
+            <div className={`${dialogHeaderClassName} flex items-center justify-between gap-4`}>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.25em] text-neutral-500">{text.overlays.editor}</p>
+                <h2 id="settings-title" className="mt-1 text-xl font-semibold text-white">{text.editor.settings}</h2>
+              </div>
+              <button
+                type="button"
+                aria-label={text.common.close}
+                onClick={closeSettings}
+                className="rounded-lg border border-white/10 bg-white/[0.04] p-2 text-neutral-400 transition-colors hover:bg-white/[0.08] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-6 py-6">
-              <div className="flex flex-col gap-4">
-                {settingsSections.map((section) => (
-                  <div
-                    key={section}
-                    className={
+            <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+              <nav
+                aria-label={text.editor.settings}
+                className="flex shrink-0 gap-1 overflow-x-auto border-b border-white/10 bg-black/20 p-2 sm:w-44 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r sm:p-3"
+              >
+                {settingsSections.map((section) => {
+                  const isActive = activeSettingsSection === section;
+                  return (
+                    <button
+                      key={section}
+                      type="button"
+                      onClick={() => selectSettingsSection(section)}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`shrink-0 rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors sm:w-full ${
+                        isActive
+                          ? 'bg-indigo-500/20 text-indigo-200 ring-1 ring-inset ring-indigo-400/30'
+                          : 'text-neutral-400 hover:bg-white/[0.05] hover:text-white'
+                      }`}
+                    >
+                      {settingsSectionLabels[section]}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div
+                ref={settingsScrollRef}
+                onScroll={handleSettingsScroll}
+                className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5"
+              >
+                <div className="flex flex-col gap-4">
+                  {settingsSections.map((section) => {
+                    const hasOpenMenu =
                       (section === 'editing' && isSelectionTypeMenuOpen)
-                        || (section === 'performance' && isStatisticsRefreshRateMenuOpen)
-                        || (section === 'appearance' && isLanguageMenuOpen)
-                        ? 'relative z-20'
-                        : 'relative z-0'
-                    }
-                  >
-                    {renderSettingsSection(section)}
-                  </div>
-                ))}
+                      || (section === 'appearance' && isLanguageMenuOpen)
+                      || (section === 'performance' && isStatisticsRefreshRateMenuOpen);
+                    return (
+                      <div
+                        key={section}
+                        id={`settings-section-${section}`}
+                        className={`relative scroll-mt-4 ${hasOpenMenu ? 'z-20' : 'z-0'}`}
+                      >
+                        {renderSettingsSection(section)}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-            <div className={dialogFooterClassName}>
+            <div className={`${dialogFooterClassName} flex justify-end px-5 py-3`}>
               <button
+                type="button"
                 onClick={closeSettings}
-                className="w-full rounded-2xl bg-white px-4 py-3 text-sm font-semibold text-neutral-950 transition-colors hover:bg-neutral-200"
+                className="rounded-xl bg-white px-5 py-2 text-sm font-semibold text-neutral-950 transition-colors hover:bg-neutral-200"
               >
                 {text.common.close}
               </button>
@@ -1120,32 +1219,100 @@ export default function EditorOverlays({
         <motion.div
           className={`${overlayClassName} z-[60]`}
           {...overlayMotionProps}
-          onMouseDown={() => setIsHelpOpen(false)}
+          onMouseDown={closeHotkeys}
         >
           <motion.div
             role="dialog"
             aria-modal="true"
             aria-labelledby="hotkeys-title"
-            className={`max-h-[85vh] min-h-[22rem] w-full max-w-2xl ${dialogSurfaceClassName}`}
+            className={`max-h-[85vh] min-h-[24rem] w-full max-w-4xl ${dialogSurfaceClassName}`}
             {...dialogMotionProps}
             onMouseDown={(e) => e.stopPropagation()}
           >
-            <div className={dialogHeaderClassName}>
-              <p className="text-xs font-semibold uppercase tracking-[0.3em] text-neutral-500">{text.overlays.editor}</p>
-              <h2 id="hotkeys-title" className="mt-2 text-2xl font-semibold text-white">{text.editor.hotkeys}</h2>
+            <div className={`${dialogHeaderClassName} flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between`}>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.25em] text-neutral-500">{text.overlays.editor}</p>
+                <h2 id="hotkeys-title" className="mt-1 text-xl font-semibold text-white">{text.editor.hotkeys}</h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 sm:w-64">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
+                  <input
+                    type="text"
+                    value={hotkeyQuery}
+                    onChange={(event) => setHotkeyQuery(event.currentTarget.value)}
+                    placeholder={text.hotkeys.searchPlaceholder}
+                    className="w-full rounded-lg border border-white/10 bg-neutral-900 py-1.5 pl-8 pr-7 text-xs text-neutral-100 placeholder-neutral-500 outline-none transition-colors focus:border-indigo-500"
+                  />
+                  {hotkeyQuery && (
+                    <button
+                      type="button"
+                      aria-label={text.common.close}
+                      onClick={() => setHotkeyQuery('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label={text.common.close}
+                  onClick={closeHotkeys}
+                  className="shrink-0 rounded-lg border border-white/10 bg-white/[0.04] p-2 text-neutral-400 transition-colors hover:bg-white/[0.08] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
-            <VirtualizedList
-              items={hotkeyRows}
-              estimateSize={86}
-              getKey={(row: any, index) => row.kind === 'group' ? `group-${row.groupTitle}` : `binding-${row.groupTitle}-${row.keys.join('-')}-${index}`}
-              renderItem={(row: any) => renderHotkeyRow(row)}
-              className="px-6 py-6"
-            />
-            <div className={dialogFooterClassName}>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+              {filteredHotkeyGroups.length === 0 ? (
+                <div className="flex h-40 items-center justify-center rounded-xl border border-dashed border-white/10 text-sm text-neutral-500">
+                  {text.hotkeys.noResults}
+                </div>
+              ) : (
+                <div className="columns-1 gap-3 space-y-3 md:columns-2">
+                  {filteredHotkeyGroups.map((group) => (
+                    <section
+                      key={group.title}
+                      className="break-inside-avoid rounded-xl border border-white/10 bg-white/[0.03] p-3"
+                    >
+                      <h3 className="mb-2 border-b border-white/10 pb-1.5 text-xs font-semibold uppercase tracking-wider text-neutral-300">
+                        {group.title}
+                      </h3>
+                      <div className="space-y-1">
+                        {group.bindings.map((binding, index) => (
+                          <div
+                            key={`${group.title}-${binding.keys.join('-')}-${index}`}
+                            className="flex items-center justify-between gap-3 rounded-md px-1.5 py-1 hover:bg-white/[0.04]"
+                          >
+                            <span className="min-w-0 text-xs leading-4 text-neutral-300">
+                              {binding.description}
+                            </span>
+                            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                              {binding.keys.map((key, keyIndex) => (
+                                <Fragment key={`${key}-${keyIndex}`}>
+                                  {keyIndex > 0 && <span className="text-[10px] text-neutral-600">+</span>}
+                                  <kbd className="rounded border border-white/15 bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-neutral-100">
+                                    {key}
+                                  </kbd>
+                                </Fragment>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className={`${dialogFooterClassName} flex justify-end px-5 py-3`}>
               <button
-                onClick={() => setIsHelpOpen(false)}
-                className="w-full rounded-2xl bg-white px-4 py-3 text-sm font-semibold text-neutral-950 transition-colors hover:bg-neutral-200"
+                type="button"
+                onClick={closeHotkeys}
+                className="rounded-xl bg-white px-5 py-2 text-sm font-semibold text-neutral-950 transition-colors hover:bg-neutral-200"
               >
                 {text.common.close}
               </button>
