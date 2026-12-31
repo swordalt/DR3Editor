@@ -1,6 +1,6 @@
 import { NOTE_TYPES } from '../constants/editorConstants';
 import { formatNoteLane } from '../editor/editorHistory';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, useTranslations } from '../lang';
 import { stripInputWhitespace } from '../utils/inputSanitization';
 
 export default function EditorLeftPersistentControls(props: any) {
@@ -15,7 +15,7 @@ export default function EditorLeftPersistentControls(props: any) {
     selectedSingleNote,
     setCurrentParentInput,
   } = props;
-  const text = translations;
+  const text = useTranslations();
   const trimmedCurrentParentInput = currentParentInput.trim();
   const isAutoParent = trimmedCurrentParentInput === '';
   const currentParentStatusText = currentParentNote

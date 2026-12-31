@@ -15,7 +15,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, useTranslations } from '../lang';
 import CommitInput from './CommitInput';
 import {
   dialogFooterClassName,
@@ -161,7 +161,8 @@ export default function EditorCameraRotationToolModal({
   getNativeAngleAtTimepos,
   onApply,
 }: EditorCameraRotationToolModalProps) {
-  const text = translations.cameraRotationTool;
+  const allText = useTranslations();
+  const text = allText.cameraRotationTool;
   const duration = Math.max(0.001, chartDurationTimepos);
   const [events, setEvents] = useState<CameraRotationEventDraft[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -1162,7 +1163,7 @@ export default function EditorCameraRotationToolModal({
               onClick={onClose}
               className="rounded border border-neutral-700 bg-neutral-800 px-4 py-2 text-sm font-semibold text-neutral-300 transition-colors hover:bg-neutral-700 hover:text-white"
             >
-              {translations.common.cancel}
+              {allText.common.cancel}
             </button>
             <button
               type="button"

@@ -10,7 +10,7 @@ import { SOUND_URLS } from '../editor/editorAudioAssets';
 import { APPEAR_MODE_P_NSC } from '../editor/editorViewConstants';
 import { formatHistoryNumber } from '../editor/editorHistory';
 import { PREVIEW_NOTE_TEXTURE_URLS } from '../editor/previewNoteSprites';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, translations, useTranslations } from '../lang';
 import type { Note } from '../types/editorTypes';
 import {
   dialogFooterClassName,
@@ -401,7 +401,7 @@ export default function EditorNscToolModal({
   getTimeposFromTime,
   updateSelectedNote,
 }: EditorNscToolModalProps) {
-  const text = translations.nscTool;
+  const text = useTranslations().nscTool;
   const [keyframes, setKeyframes] = useState<NscKeyframe[]>(() => getStoredKeyframes() ?? createKeyframes(DEFAULT_KEYFRAMES));
   const [chartValueDraft, setChartValueDraft] = useState(() => serializeCurveKeyframes(getStoredKeyframes() ?? createKeyframes(DEFAULT_KEYFRAMES)));
   const [keyframeInputDrafts, setKeyframeInputDrafts] = useState<Record<string, { timeOffset: string; valueOffset: string }>>({});

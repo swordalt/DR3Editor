@@ -4,7 +4,7 @@ import { ChevronDown, Plus, Trash2, X } from 'lucide-react';
 import { APPEAR_MODE_OPTIONS, CURVE_EASING_OPTIONS } from '../editor/editorViewConstants';
 import { formatGroupedIds } from '../editor/editorHistory';
 import { NOTE_TYPES } from '../constants/editorConstants';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, translations, useTranslations } from '../lang';
 import type { Note } from '../types/editorTypes';
 import {
   dialogFooterClassName,
@@ -212,7 +212,7 @@ export default function EditorNoteMultiEditModal({
   isAnimationDisabled,
   onApply,
 }: EditorNoteMultiEditModalProps) {
-  const text = translations.noteMultiEdit;
+  const text = useTranslations().noteMultiEdit;
   const [target, setTarget] = useState<NoteMultiEditTarget>('lane');
   const [lowerValue, setLowerValue] = useState('0');
   const [upperValue, setUpperValue] = useState('16');

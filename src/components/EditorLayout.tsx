@@ -11,7 +11,7 @@ import EditorNscToolModal from './EditorNscToolModal';
 import EditorNoteMultiEditModal from './EditorNoteMultiEditModal';
 import EditorCameraRotationToolModal from './EditorCameraRotationToolModal';
 import EditorTutorialOverlay from './EditorTutorialOverlay';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 import { getActiveTutorialStep, isTutorialRegionFocused } from '../editor/tutorial';
 import type { TutorialRegion } from '../editor/tutorial';
 import {
@@ -148,7 +148,7 @@ export default function EditorLayout(props: any) {
     setTutorialSession,
     exitTutorial,
   } = props;
-  const text = translations;
+  const text = useTranslations();
   const overlayMotionProps = getOverlayMotionProps(isAnimationDisabled);
   const dialogMotionProps = getDialogMotionProps(isAnimationDisabled);
   const activeTutorialStep = getActiveTutorialStep(tutorialSession);

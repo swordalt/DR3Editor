@@ -14,7 +14,7 @@ import {
   operationCategoryStyles,
 } from '../editor/editorHistory';
 import { getBpmChangeTimepos } from '../utils/editorUtils';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 import type { CurveEasingFamily, CurveEasingType } from '../editor/editorLocalTypes';
 export default function EditorLeftMainPanel(props: any) {
   const {
@@ -87,7 +87,7 @@ export default function EditorLeftMainPanel(props: any) {
     visibleOperationHistory,
     undoneOperationIds,
   } = props;
-  const text = translations;
+  const text = useTranslations();
   const formatBadgeCount = (count: number) => (
     count > 1000 ? `${Math.floor(count / 1000)}k` : count.toString()
   );

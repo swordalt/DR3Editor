@@ -4,7 +4,7 @@ import CommitInput from './CommitInput';
 import { AVAILABLE_NOTE_TYPES, NOTE_TYPES, UNKNOWN_NOTE_TYPE, isOfficialNoteSpeedLockedType } from '../constants/editorConstants';
 import { APPEAR_MODE_OPTIONS } from '../editor/editorViewConstants';
 import { formatHistoryNumber } from '../editor/editorHistory';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, useTranslations } from '../lang';
 import type { Note } from '../types/editorTypes';
 import { menuItemClassName, menuSurfaceClassName } from './editorDesign';
 
@@ -99,7 +99,7 @@ export default function EditorRightSidebar(props: any) {
     selectedNoteType,
     tutorialFocusTargets = [],
   } = props;
-  const text = translations;
+  const text = useTranslations();
   const [openPropertyMenuId, setOpenPropertyMenuId] = useState<string | null>(null);
   const noteTypeOptions = useMemo<Array<PropertySelectOption<string>>>(() => (
     AVAILABLE_NOTE_TYPES.map(type => ({

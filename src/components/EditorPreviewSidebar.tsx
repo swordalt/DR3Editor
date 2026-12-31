@@ -1,6 +1,6 @@
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import EditorLeftSidebarShell, { type LeftSidebarShellProps } from './EditorLeftSidebarShell';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 import type { Viewer3DSettings } from '../viewer3d/embed';
 import * as measure from '../viewer3d/measure-settings.js';
 
@@ -109,7 +109,7 @@ export default function EditorPreviewSidebar({
   viewer3DSettings: Viewer3DSettings;
   setViewer3DSettings: Dispatch<SetStateAction<Viewer3DSettings>>;
 }) {
-  const text = translations;
+  const text = useTranslations();
   const update = (patch: Partial<Viewer3DSettings>) => setViewer3DSettings((current) => ({ ...current, ...patch }));
 
   return (

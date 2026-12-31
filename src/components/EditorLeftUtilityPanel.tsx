@@ -14,7 +14,7 @@ import {
   operationCategoryStyles,
 } from '../editor/editorHistory';
 import { getBpmChangeTimepos } from '../utils/editorUtils';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 import type { CurveEasingFamily, CurveEasingType } from '../editor/editorLocalTypes';
 export default function EditorLeftUtilityPanel(props: any) {
   const {
@@ -81,7 +81,7 @@ export default function EditorLeftUtilityPanel(props: any) {
     visibleOperationHistory,
     undoneOperationIds,
   } = props;
-  const text = translations;
+  const text = useTranslations();
 
   return (
     <>

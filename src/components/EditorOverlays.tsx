@@ -8,7 +8,7 @@ import type {
   Dr3FpPreviewStage,
   Dr3FpPreviewStatus,
 } from '../editor/dr3FpPreviewStatus';
-import { EDITOR_KEYBIND_GROUPS } from '../editor/editorKeybinds';
+import { getEditorKeybindGroups } from '../editor/editorKeybinds';
 import {
   MAX_AUDIO_CALIBRATION_MS,
   MIN_AUDIO_CALIBRATION_MS,
@@ -17,8 +17,7 @@ import {
   type SelectionType,
   type StatisticsRefreshRate,
 } from '../editor/editorSettings';
-import { SELECTION_TYPE_LABELS } from '../editor/editorViewConstants';
-import { LANGUAGE_OPTIONS, translations, type LanguageCode } from '../lang';
+import { LANGUAGE_OPTIONS, useTranslations, type LanguageCode } from '../lang';
 import {
   dialogFooterClassName,
   dialogHeaderClassName,
@@ -83,8 +82,6 @@ interface EditorOverlaysProps {
   onBack: () => void;
 }
 
-const DR3FP_PREVIEW_STAGE_LABELS = translations.status.dr3FpStages;
-
 const DR3FP_PREVIEW_STAGE_ORDER: Exclude<Dr3FpPreviewStage, 'idle' | 'failed'>[] = [
   'exporting',
   'launching',
@@ -92,8 +89,6 @@ const DR3FP_PREVIEW_STAGE_ORDER: Exclude<Dr3FpPreviewStage, 'idle' | 'failed'>[]
   'uploading',
   'complete',
 ];
-
-const DR3FP_PREVIEW_FAILURE_GUIDANCE = translations.status.dr3FpFailureGuidance;
 
 type SettingsSectionId = 'safety' | 'editing' | 'performance' | 'appearance' | 'audio' | 'experimental';
 type HotkeyRow =
@@ -377,7 +372,7 @@ export default function EditorOverlays({
   setFlickSoundVolume,
   onBack,
 }: EditorOverlaysProps) {
-  const text = translations;
+  const text = useTranslations();
   const [isDr3FpPreviewLogOpen, setIsDr3FpPreviewLogOpen] = useState(true);
   const closeSettings = () => {
     setIsSettingsOpen(false);
@@ -398,7 +393,7 @@ export default function EditorOverlays({
   const overlayMotionProps = getOverlayMotionProps(isAnimationDisabled);
   const dialogMotionProps = getDialogMotionProps(isAnimationDisabled);
   const hotkeyRows = useMemo<HotkeyRow[]>(() => (
-    EDITOR_KEYBIND_GROUPS.flatMap(group => [
+    getEditorKeybindGroups(text).flatMap(group => [
       { kind: 'group' as const, groupTitle: group.title },
       ...group.bindings.map(binding => ({
         kind: 'binding' as const,
@@ -407,7 +402,7 @@ export default function EditorOverlays({
         description: binding.description,
       })),
     ])
-  ), []);
+  ), [text]);
 
   const renderHotkeyRow = (row: HotkeyRow) => {
     if (row.kind === 'group') {
@@ -514,7 +509,7 @@ export default function EditorOverlays({
                 aria-haspopup="menu"
                 aria-expanded={isSelectionTypeMenuOpen}
               >
-                <span>{SELECTION_TYPE_LABELS[selectionType]}</span>
+                <span>{text.options.selectionTypes[selectionType]}</span>
                 <ChevronRight className={`h-4 w-4 text-neutral-500 transition-transform ${isSelectionTypeMenuOpen ? 'rotate-90' : ''}`} />
               </button>
               {isSelectionTypeMenuOpen && (
@@ -537,7 +532,7 @@ export default function EditorOverlays({
                       }`}
                       role="menuitem"
                     >
-                      {SELECTION_TYPE_LABELS[nextSelectionType]}
+                      {text.options.selectionTypes[nextSelectionType]}
                     </button>
                   ))}
                 </div>
@@ -961,7 +956,7 @@ export default function EditorOverlays({
                         ) : (
                           <span className="h-4 w-4 shrink-0 rounded-full border border-current opacity-50" />
                         )}
-                        <span className="font-medium">{DR3FP_PREVIEW_STAGE_LABELS[stage]}</span>
+                        <span className="font-medium">{text.status.dr3FpStages[stage]}</span>
                       </div>
                     );
                   })}
@@ -984,7 +979,7 @@ export default function EditorOverlays({
                       )}
                       <p className="mt-4 text-sm font-semibold text-red-100">{text.overlays.tryThis}</p>
                       <ul className="mt-2 space-y-2 text-sm leading-6 text-red-100/80">
-                        {DR3FP_PREVIEW_FAILURE_GUIDANCE[dr3FpPreviewStatus.failureKind].map(item => (
+                        {text.status.dr3FpFailureGuidance[dr3FpPreviewStatus.failureKind].map(item => (
                           <li key={item} className="flex gap-2">
                             <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-red-200/80" />
                             <span>{item}</span>

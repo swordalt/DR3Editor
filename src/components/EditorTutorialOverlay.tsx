@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, useTranslations } from '../lang';
 import type { TutorialDialoguePosition, TutorialStep } from '../editor/tutorial';
 
 const dialoguePositionClassNames: Record<TutorialDialoguePosition, string> = {
@@ -34,7 +34,7 @@ export default function EditorTutorialOverlay({
   onSkip,
   onExit,
 }: EditorTutorialOverlayProps) {
-  const text = translations.tutorial;
+  const text = useTranslations().tutorial;
   const positionClassName = dialoguePositionClassNames[currentStep.dialoguePosition ?? 'bottom'];
 
   return (

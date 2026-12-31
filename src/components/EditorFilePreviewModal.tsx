@@ -3,7 +3,7 @@ import type { ChangeEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ChartProjectFileEntry } from '../editor/chartProjectFiles';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, useTranslations } from '../lang';
 import {
   dialogHeaderClassName,
   dialogSurfaceClassName,
@@ -32,7 +32,7 @@ export default function EditorFilePreviewModal({
   onClose,
 }: EditorFilePreviewModalProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
-  const text = translations;
+  const text = useTranslations();
   const chartTextAreaRef = useRef<HTMLTextAreaElement>(null);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [audioCurrentTime, setAudioCurrentTime] = useState(0);

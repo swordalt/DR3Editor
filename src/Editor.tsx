@@ -110,7 +110,7 @@ import {
   type TutorialOperation,
   type TutorialObjective,
 } from './editor/tutorial';
-import { formatTranslation, translations, type LanguageCode } from './lang';
+import { formatTranslation, setActiveLanguage, useTranslations, type LanguageCode } from './lang';
 
 type ExportRunResult = 'complete' | 'cancelled' | 'failed';
 
@@ -142,7 +142,6 @@ const clampNoteLaneToBounds = (lane: number, width: number) => {
   return Math.max(0, Math.min(maximumLane, lane));
 };
 
-const text = translations;
 const EDITOR_NOTE_JUDGEMENT_OVERLAY_DURATION_SECONDS = 0.25;
 const EDITOR_NOTE_JUDGEMENT_OVERLAY_MAX_ALPHA = 0.75;
 
@@ -295,6 +294,7 @@ export default function Editor({
   setOffset,
   onImportLoadStatusChange,
 }: EditorProps) {
+  const text = useTranslations();
   const initialEditorSettings = useMemo(loadEditorSettings, []);
   const [tutorialSession, setTutorialSession] = useState(() => (
     isTutorial ? createTutorialSession() : null
@@ -500,6 +500,7 @@ export default function Editor({
   };
 
   useEffect(() => {
+    setActiveLanguage(language);
     saveEditorSettings({
       language,
       isExitWarningEnabled,

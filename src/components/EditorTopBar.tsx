@@ -5,7 +5,7 @@ import { AlertCircle, ArrowLeft, CheckCircle2, Download, Grid2x2, Grid2x2X, Help
 import { AnimatePresence, motion } from 'motion/react';
 import { PLAYBACK_SPEED_OPTIONS } from '../editor/editorViewConstants';
 import { formatPlaybackSpeed } from '../editor/editorHistory';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 import { stripInputWhitespace } from '../utils/inputSanitization';
 import type { ProjectData } from '../types/editorTypes';
 import type { ExportFormat } from '../types/exportTypes';
@@ -134,7 +134,7 @@ export default function EditorTopBar({
   exportDr3Fp,
   exportChartData,
 }: EditorTopBarProps) {
-  const text = translations;
+  const text = useTranslations();
   const [customPlaybackSpeedInput, setCustomPlaybackSpeedInput] = useState(() => `${playbackSpeed}`);
   const [selectedExportFormat, setSelectedExportFormat] = useState<UserExportFormat>('raw');
   const [exportDialogStatus, setExportDialogStatus] = useState<ExportDialogStatus>('idle');

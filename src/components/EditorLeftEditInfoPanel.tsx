@@ -16,7 +16,7 @@ import {
   operationCategoryStyles,
 } from '../editor/editorHistory';
 import { getBpmChangeTimepos } from '../utils/editorUtils';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 import type { CurveEasingFamily, CurveEasingType } from '../editor/editorLocalTypes';
 import type { MetadataField } from '../editor/metadataValidation';
 export default function EditorLeftEditInfoPanel(props: any) {
@@ -88,7 +88,7 @@ export default function EditorLeftEditInfoPanel(props: any) {
     visibleOperationHistory,
     undoneOperationIds,
   } = props;
-  const text = translations;
+  const text = useTranslations();
   const [isFileTableOpen, setIsFileTableOpen] = useState(false);
   const getMetadataInputClassName = (field: MetadataField) => (
     `w-full p-2 text-sm bg-neutral-800 rounded border outline-none ${invalidMetadataFields[field] ? 'border-red-500 focus:border-red-400' : 'border-neutral-700 focus:border-indigo-500'}`
@@ -162,7 +162,7 @@ export default function EditorLeftEditInfoPanel(props: any) {
                 className="flex flex-col gap-3 overflow-y-auto flex-1 pr-1 pb-4"
               >
                 <div className="rounded border border-yellow-500/40 bg-yellow-500/10 px-3 py-2 text-xs font-medium text-yellow-200">
-                  * means a required field
+                  {text.modal.requiredFieldNotice}
                 </div>
                 <div>
                   <label className="block text-xs text-neutral-400 mb-1">{text.modal.songIdRequired}</label>

@@ -9,7 +9,7 @@ import {
   operationCategoryStyles,
 } from '../editor/editorHistory';
 import { getBpmChangeTimepos } from '../utils/editorUtils';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 export default function EditorLeftSpeedPanel(props: any) {
   const {
     isLeftPanelContentVisible,
@@ -75,7 +75,7 @@ export default function EditorLeftSpeedPanel(props: any) {
     visibleOperationHistory,
     undoneOperationIds,
   } = props;
-  const text = translations;
+  const text = useTranslations();
 
   return (
     <>

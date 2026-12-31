@@ -11,7 +11,7 @@ import {
   getOverlayMotionProps,
 } from './components/editorDesign';
 import { loadEditorSettings } from './editor/editorSettings';
-import { translations } from './lang';
+import { setActiveLanguage, useTranslations } from './lang';
 import type { BpmChange, ImportLoadStatus, Note, ProjectData, SpeedChange, ViewState } from './types/editorTypes';
 import { convertAudioFileToOgg, isOggAudioFile } from './utils/audioOggConversion';
 import { convertBpmChangesToTime, getBeatAtTime, getTimeAtBeat } from './utils/editorUtils';
@@ -42,7 +42,6 @@ const EXAMPLES = [
 ] as const;
 const AUDIO_EXTENSIONS = new Set(['aac', 'flac', 'm4a', 'mp3', 'ogg', 'wav', 'webm']);
 const IMAGE_EXTENSIONS = new Set(['avif', 'gif', 'jpeg', 'jpg', 'png', 'svg', 'webp']);
-const text = translations;
 
 const getFileExtension = (fileName: string) => {
   const extension = fileName.split('.').pop()?.toLowerCase();
@@ -355,6 +354,7 @@ function ZipImportResolverSection({
   onSelectedIdChange,
   onLocalFileChange,
 }: ZipImportResolverSectionProps) {
+  const text = useTranslations();
   const hasBundledFiles = bundledFiles.length > 0;
   const selectedBundledFile = bundledFiles.find(file => file.id === selectedId) ?? bundledFiles[0] ?? null;
 
@@ -451,6 +451,8 @@ const findManifestFileEntry = (files: ZipImportEntry[], manifestPath: unknown) =
 
 export default function App() {
   const editorSettings = loadEditorSettings();
+  setActiveLanguage(editorSettings.language);
+  const text = useTranslations();
   const isBackdropBlurDisabled = editorSettings.isBackdropBlurDisabled;
   const isAnimationDisabled = editorSettings.isAnimationDisabled;
   const [view, setView] = useState<ViewState>({ page: 'landing' });

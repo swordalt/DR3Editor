@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import appLogoUrl from '../assets/dr3editor_logo.png';
 import { changelogEntries } from '../data/changelog';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 
 interface ExampleOption {
   id: string;
@@ -64,7 +64,7 @@ export default function LandingPage({
   const [activeInfoTab, setActiveInfoTab] = React.useState<InfoTab>('about');
   const [isViewportNoticeDismissed, setIsViewportNoticeDismissed] = React.useState(false);
   const [shouldShowViewportNotice, setShouldShowViewportNotice] = React.useState(false);
-  const text = translations;
+  const text = useTranslations();
 
   React.useEffect(() => {
     const mobileViewportQuery = window.matchMedia('(hover: none) and (pointer: coarse)');
