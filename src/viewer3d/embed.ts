@@ -29,6 +29,10 @@ export interface Viewer3DSettings {
   measureLineWidth: number;
   /** 0-3, level into measure-settings opacity scale. */
   measureLineOpacity: number;
+  /** 0-10, DR3 ParamEQ / Highpass / Lowpass filter intensity. */
+  effectParamEQLevel: number;
+  /** 0-10, DR3 Gater attenuation intensity. */
+  effectGater: number;
 }
 
 /** The standalone viewer's stats readout, averaged over each report window. */
@@ -83,6 +87,8 @@ export interface Viewer3DOptions {
   /** Song time in ms (audio buffer position minus encoder delay). */
   clock: () => number;
   isPlaying: () => boolean;
+  /** Post-DSP audio analyser node for live spectrum rendering. */
+  getAnalyser?: () => AnalyserNode | null;
   /** Called about every 500ms while the frame loop runs. */
   onStats?: (stats: Viewer3DStats) => void;
 }
@@ -96,12 +102,12 @@ export const VIEWER3D_DEFAULT_SETTINGS: Viewer3DSettings = {
   mergeHitEffects: false,
   measureLineWidth: 1,
   measureLineOpacity: 1,
+  effectParamEQLevel: 7,
+  effectGater: 7,
 };
 
 // A chart with no notes, so the stage renders before any chart is loaded.
 const EMPTY_CHART = '#OFFSET=0;\n#BEAT=1;\n#BPM_NUMBER=1;\n#BPM [0]=120;\n#BPMS[0]=0;\n';
-// The song's own volumeScale (AUDIO_DEFAULTS in the viewer), which the spectrum is calibrated to.
-const MUSIC_VOLUME_SCALE = 0.5;
 // While a tab is hidden rAF stops but the song keeps playing; a frame that jumps further than this
 // is a seek, not a step, or every skipped note would be judged (and spawn effects) at once.
 const MAX_STEP_MS = 250;
@@ -125,12 +131,14 @@ function normalizeSettings(s: Viewer3DSettings): Viewer3DSettings {
     mergeHitEffects: typeof s.mergeHitEffects === 'boolean' ? s.mergeHitEffects : d.mergeHitEffects,
     measureLineWidth: clamp(s.measureLineWidth, 0, measure.thickness.maxLevel, 1, d.measureLineWidth),
     measureLineOpacity: clamp(s.measureLineOpacity, 0, measure.opacity.maxLevel, 1, d.measureLineOpacity),
+    effectParamEQLevel: clamp(s.effectParamEQLevel, 0, 10, 1, d.effectParamEQLevel),
+    effectGater: clamp(s.effectGater, 0, 10, 1, d.effectGater),
   };
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the vendored viewer modules are untyped JS */
 export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
-  const { canvas, assetBase, clock, isPlaying, onStats } = opts;
+  const { canvas, assetBase, clock, isPlaying, getAnalyser, onStats } = opts;
   const songMs = () => {
     const t = clock();
     return Number.isFinite(t) ? t : 0;
@@ -264,9 +272,13 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
     prevSongMs = now;
     const durationMs = audioBuffer ? audioBuffer.duration * 1000 - bufferOffsetMs : chartDuration;
     hud.update(now, dt, durationMs > 0 ? Math.min(1, Math.max(0, now / durationMs)) : 0);
+    const analyser = getAnalyser?.() ?? null;
+    if (analyser && (!spectrum || spectrum.sampleRate !== analyser.context.sampleRate)) {
+      spectrum = new Spectrum(analyser.context.sampleRate);
+      spectrum.sampleRate = analyser.context.sampleRate;
+    }
     if (spectrum) {
-      const seconds = playing && audioBuffer ? (now + bufferOffsetMs) / 1000 : null;
-      renderer.setSpectrum(spectrum.update(audioBuffer, null, seconds, dt, MUSIC_VOLUME_SCALE));
+      renderer.setSpectrum(spectrum.update(playing ? analyser : null, dt));
     }
     renderer.drawFrame(playfield, (camera: unknown) => {
       hitEffects.flush(inView);

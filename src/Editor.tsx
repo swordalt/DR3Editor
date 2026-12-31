@@ -12,7 +12,8 @@ import type { ExportFormat } from './types/exportTypes';
 import { createExportZipInWorker, warmExportWorker } from './utils/exportWorkerClient';
 import { convertAudioFileToOgg, isOggAudioFile } from './utils/audioOggConversion';
 import { buildLevelText, parseValidatedLevelText } from './utils/levelFormat';
-import { SongClock } from './editor/songClock';
+import { SongClock, type SongEffectChart } from './editor/songClock';
+import { parseChart, prepareChart } from './viewer3d/chart.js';
 import {
   MAX_OPERATION_HISTORY_ENTRIES,
   type OperationHistoryEntry,
@@ -747,6 +748,7 @@ export default function Editor({
         // WebAudio unavailable
       }
     }
+    void songClockRef.current?.initFilters();
     return () => {
       songClockRef.current?.dispose();
       songClockRef.current = null;
@@ -1785,7 +1787,7 @@ export default function Editor({
     gain.gain.value = getHitSoundVolume(soundUrl, tapSoundVolume, flickSoundVolume);
     source.buffer = buffer;
     source.connect(gain);
-    gain.connect(context.destination);
+    gain.connect(songClockRef.current?.fxGain ?? context.destination);
 
     activeHitSounds.current.add(source);
     source.onended = () => {
@@ -6442,11 +6444,58 @@ export default function Editor({
       : stateRef.current.currentTime;
     return (playbackTime - getOffsetInSeconds(stateRef.current.offset)) * 1000;
   }, []);
+  const getViewer3DAnalyser = useCallback(() => songClockRef.current?.spectrumAnalyser ?? null, []);
+  const effectChartRef = useRef<{ revision: unknown; chart: SongEffectChart | null }>({ revision: undefined, chart: null });
+  const effectLevelsRef = useRef({
+    eq: viewer3DSettings.effectParamEQLevel,
+    gater: viewer3DSettings.effectGater,
+  });
+  useEffect(() => {
+    const clock = songClockRef.current;
+    if (!clock || !projectData || !songBuffer) {
+      effectChartRef.current = { revision: undefined, chart: null };
+      clock?.setChartEffects(null, viewer3DSettings.effectParamEQLevel, viewer3DSettings.effectGater);
+      return;
+    }
+
+    const eq = viewer3DSettings.effectParamEQLevel;
+    const gater = viewer3DSettings.effectGater;
+    const chartChanged = effectChartRef.current.revision !== viewer3DChartRevision;
+    const levelsChanged = effectLevelsRef.current.eq !== eq || effectLevelsRef.current.gater !== gater;
+
+    const timeoutId = window.setTimeout(() => {
+      if (chartChanged || !effectChartRef.current.chart) {
+        try {
+          effectChartRef.current = {
+            revision: viewer3DChartRevision,
+            chart: prepareChart(parseChart(getViewer3DChartText())) as SongEffectChart,
+          };
+        } catch {
+          effectChartRef.current = { revision: viewer3DChartRevision, chart: null };
+        }
+        clock.setChartEffects(effectChartRef.current.chart, eq, gater);
+      } else if (levelsChanged) {
+        clock.setEffectLevels(effectChartRef.current.chart, eq, gater);
+      }
+      effectLevelsRef.current = { eq, gater };
+    }, chartChanged ? 150 : 60);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [
+    getViewer3DChartText,
+    projectData,
+    songBuffer,
+    viewer3DChartRevision,
+    viewer3DSettings.effectGater,
+    viewer3DSettings.effectParamEQLevel,
+  ]);
+
   const isViewer3DPlaying = useCallback(() => stateRef.current.isPlaying, []);
   const viewer3DStageProps = {
     isActive: isPreviewMode && !!projectData,
     getSongMs: getViewer3DSongMs,
     isPlaying: isViewer3DPlaying,
+    getAnalyser: getViewer3DAnalyser,
     getChartText: getViewer3DChartText,
     chartRevision: viewer3DChartRevision,
     chartMeta: viewer3DChartMeta,

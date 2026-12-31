@@ -134,6 +134,8 @@ const normalizeViewer3DSettings = (saved: Record<string, unknown>): Viewer3DSett
     mergeHitEffects: typeof saved.mergeHitEffects === 'boolean' ? saved.mergeHitEffects : defaults.mergeHitEffects,
     measureLineWidth: readClampedNumber(saved.measureLineWidth, 0, measure.thickness.maxLevel, 1, defaults.measureLineWidth),
     measureLineOpacity: readClampedNumber(saved.measureLineOpacity, 0, measure.opacity.maxLevel, 1, defaults.measureLineOpacity),
+    effectParamEQLevel: readClampedNumber(saved.effectParamEQLevel, 0, 10, 1, defaults.effectParamEQLevel),
+    effectGater: readClampedNumber(saved.effectGater, 0, 10, 1, defaults.effectGater),
   };
 };
 

@@ -182,6 +182,24 @@ export default function EditorPreviewSidebar({
             onToggle={() => update({ hitEffects: !viewer3DSettings.hitEffects })}
           />
         </PreviewSettingSection>
+        <PreviewSettingSection title="Audio effects">
+          <PreviewSettingSlider
+            label="ParamEQ"
+            value={viewer3DSettings.effectParamEQLevel}
+            min={0}
+            max={10}
+            step={1}
+            onChange={(effectParamEQLevel) => update({ effectParamEQLevel })}
+          />
+          <PreviewSettingSlider
+            label="Gater"
+            value={viewer3DSettings.effectGater}
+            min={0}
+            max={10}
+            step={1}
+            onChange={(effectGater) => update({ effectGater })}
+          />
+        </PreviewSettingSection>
       </div>
       )}
     </EditorLeftSidebarShell>

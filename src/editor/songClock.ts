@@ -10,12 +10,34 @@
  * (positive chart offset) simply delays the start of the source.
  */
 
+import { AudioEffectRack } from '../viewer3d/audio-effects.js';
+import {
+  buildDR3FilterCurves,
+  DEFAULT_FILTER_LEAD_MS,
+  scheduleDR3FilterCurves,
+} from '../viewer3d/audio-filters.js';
+import { NoteKind } from '../viewer3d/chart.js';
+import { FFT_SIZE } from '../viewer3d/spectrum.js';
+
 const START_LEAD_SECONDS = 0.05;
 // ctx.currentTime only advances once per audio callback (~10ms+), so frames read it in uneven
 // steps. getTime() glides along performance.now() and eases toward the stepped clock instead.
 const SMOOTHING_TIME_CONSTANT_SECONDS = 0.15;
 // Past this, the smoothed time snaps to the raw clock (stall, tab throttling, device change).
 const SMOOTHING_SNAP_SECONDS = 0.05;
+
+export const DEFAULT_EFFECT_PARAM_EQ_LEVEL = 7;
+export const DEFAULT_EFFECT_GATER_LEVEL = 7;
+
+export interface SongEffectChart {
+  notes?: Array<{ kind: number; ms: number; parent_ms?: number }>;
+  fakeNotes?: Array<{ kind: number; ms: number; parent_ms?: number }>;
+}
+
+interface GaterInterval {
+  start: number;
+  end: number;
+}
 
 const getAudioContextCtor = () => (
   window.AudioContext
@@ -25,9 +47,29 @@ const getAudioContextCtor = () => (
 
 export class SongClock {
   readonly ctx: AudioContext;
+  readonly masterGain: GainNode;
   readonly musicGain: GainNode;
+  readonly fxGain: GainNode;
+  readonly spectrumAnalyser: AnalyserNode;
   buffer: AudioBuffer | null = null;
   onEnded: (() => void) | null = null;
+
+  private readonly spectrumSplitter: ChannelSplitterNode;
+  private readonly musicEffects: AudioEffectRack;
+  private readonly mixEffects: AudioEffectRack;
+  private readonly gaterGain: GainNode;
+  private filterDSP: AudioWorkletNode | null = null;
+  private filterInit: Promise<boolean> | null = null;
+  private filterCurves: ReturnType<typeof buildDR3FilterCurves> | null = null;
+  private filterLevel = DEFAULT_EFFECT_PARAM_EQ_LEVEL;
+  private filterLeadMs = DEFAULT_FILTER_LEAD_MS;
+  private gaterLevel = DEFAULT_EFFECT_GATER_LEVEL;
+  private gaterAttenuation = (10 - DEFAULT_EFFECT_GATER_LEVEL) / 10;
+  private gaterIntervals: GaterInterval[] = [];
+  private generation = 0;
+  private dspRunning = false;
+  private sourceStart = 0;
+  private sourceStartSongTime = 0;
 
   private source: AudioBufferSourceNode | null = null;
   private offsetSeconds = 0;
@@ -47,8 +89,30 @@ export class SongClock {
     const Ctor = getAudioContextCtor();
     if (!Ctor) throw new Error('AudioContext is not supported.');
     this.ctx = new Ctor({ latencyHint: 'interactive' });
+    this.masterGain = this.ctx.createGain();
+    this.masterGain.connect(this.ctx.destination);
+
+    // Observe the final mix on channel 0 without altering the audible path.
+    this.spectrumSplitter = this.ctx.createChannelSplitter(2);
+    this.spectrumAnalyser = this.ctx.createAnalyser();
+    this.spectrumAnalyser.fftSize = FFT_SIZE;
+    this.masterGain.connect(this.spectrumSplitter);
+    this.spectrumSplitter.connect(this.spectrumAnalyser, 0);
+
+    // Gater applies only to music; hitsounds enter at mixEffects so they share mixer filters.
     this.musicGain = this.ctx.createGain();
-    this.musicGain.connect(this.ctx.destination);
+    this.musicEffects = new AudioEffectRack(this.ctx);
+    this.gaterGain = this.ctx.createGain();
+    this.gaterGain.gain.value = 1;
+    this.musicEffects.add('gater', this.gaterGain);
+
+    this.mixEffects = new AudioEffectRack(this.ctx);
+    this.musicGain.connect(this.musicEffects.input);
+    this.musicEffects.output.connect(this.mixEffects.input);
+    this.mixEffects.output.connect(this.masterGain);
+
+    this.fxGain = this.ctx.createGain();
+    this.fxGain.connect(this.mixEffects.input);
   }
 
   get isPlaying() {
@@ -68,6 +132,52 @@ export class SongClock {
     return (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0);
   }
 
+  initFilters(): Promise<boolean> {
+    if (this.filterDSP) return Promise.resolve(true);
+    if (this.filterInit) return this.filterInit;
+    this.filterInit = this.createFilterNode().finally(() => {
+      this.filterInit = null;
+    });
+    return this.filterInit;
+  }
+
+  private async createFilterNode(): Promise<boolean> {
+    if (!this.ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+      console.warn('Audio filters are unavailable in this environment.');
+      return false;
+    }
+    try {
+      await this.ctx.audioWorklet.addModule(new URL('../viewer3d/filters.worklet.js?no-inline', import.meta.url));
+      const node = new AudioWorkletNode(this.ctx, 'dr3-filters', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        channelCount: 2,
+        channelCountMode: 'explicit',
+      });
+      this.mixEffects.add('filter-dsp', node, { enabled: this.filterCurves?.enabled ?? false });
+      this.filterDSP = node;
+      node.onprocessorerror = () => {
+        console.warn('Audio filter processor failed. Bypassing filters.');
+        if (this.filterDSP === node) this.removeFilterNode();
+      };
+      this.rescheduleEffects(true, false);
+      return true;
+    } catch (error) {
+      if (this.filterDSP) this.removeFilterNode();
+      console.warn('Audio filters could not be initialized. Bypassing filters.', error);
+      return false;
+    }
+  }
+
+  private removeFilterNode() {
+    if (!this.filterDSP) return;
+    this.filterDSP.onprocessorerror = null;
+    this.mixEffects.remove('filter-dsp');
+    this.filterDSP = null;
+    this.dspRunning = false;
+  }
+
   /** Decodes a song; resolves with the buffer, or null if a newer load superseded this one. */
   async load(data: ArrayBuffer): Promise<AudioBuffer | null> {
     const token = ++this.loadToken;
@@ -85,6 +195,116 @@ export class SongClock {
     this.stopSource();
     this.playing = false;
     this.buffer = null;
+    this.gaterIntervals = [];
+    this.filterCurves = null;
+    if (this.filterDSP) this.mixEffects.setEnabled('filter-dsp', false);
+  }
+
+  prepareGater(chart: SongEffectChart | null, level: number = this.gaterLevel) {
+    const requestedLevel = Number(level);
+    this.gaterLevel = Number.isFinite(requestedLevel)
+      ? Math.max(0, Math.min(10, requestedLevel))
+      : DEFAULT_EFFECT_GATER_LEVEL;
+    this.gaterAttenuation = (10 - this.gaterLevel) / 10;
+    this.gaterIntervals = [];
+
+    if (!chart || this.gaterLevel === 0) return;
+
+    const notes = [...(chart.notes ?? []), ...(chart.fakeNotes ?? [])];
+    const duration = this.mediaDuration;
+    const durationMs = duration * 1000;
+    for (const note of notes) {
+      if (note.kind !== NoteKind.HOLD_END && note.kind !== NoteKind.HOLD_CENTER) continue;
+      const parentMs = Number(note.parent_ms);
+      const endMs = Number(note.ms);
+      if (!Number.isFinite(parentMs) || !Number.isFinite(endMs)) continue;
+      if (endMs <= parentMs || (durationMs > 0 && endMs >= durationMs)) continue;
+
+      const start = Math.max(0, (parentMs + (endMs - parentMs) * 0.5) / 1000);
+      const end = duration > 0 ? Math.min(duration, endMs / 1000) : endMs / 1000;
+      if (end > start) this.gaterIntervals.push({ start, end });
+    }
+
+    this.gaterIntervals.sort((a, b) => a.start - b.start || a.end - b.end);
+  }
+
+  private scheduleGater(from: number, when: number) {
+    const param = this.gaterGain.gain;
+    const now = this.ctx.currentTime;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(1, now);
+
+    const intervals = this.gaterIntervals;
+    const attenuation = this.gaterAttenuation;
+    let active = 0;
+    const changes = new Map<number, number>();
+
+    for (const interval of intervals) {
+      if (interval.start <= from && from < interval.end) active += 1;
+      if (interval.start > from) changes.set(interval.start, (changes.get(interval.start) ?? 0) + 1);
+      if (interval.end > from) changes.set(interval.end, (changes.get(interval.end) ?? 0) - 1);
+    }
+
+    param.setValueAtTime(Math.pow(attenuation, active), when);
+    for (const [time, delta] of [...changes].sort((a, b) => a[0] - b[0])) {
+      active += delta;
+      param.setValueAtTime(Math.pow(attenuation, active), when + (time - from) / this.rate);
+    }
+  }
+
+  prepareFilters(chart: SongEffectChart | null, level: number = this.filterLevel, leadMs: number = this.filterLeadMs) {
+    this.filterLevel = level;
+    this.filterLeadMs = leadMs;
+    this.filterCurves = chart
+      ? buildDR3FilterCurves(chart, this.mediaDuration, level, leadMs)
+      : null;
+    if (this.filterDSP) this.mixEffects.setEnabled('filter-dsp', Boolean(this.filterCurves?.enabled));
+    if (!this.filterCurves?.enabled) this.dspRunning = false;
+  }
+
+  private scheduleFilters(from: number, when: number, restart = false) {
+    const dsp = this.filterDSP;
+    if (!dsp || !this.filterCurves?.enabled) return;
+    if (restart || !this.dspRunning) {
+      const transport = dsp.parameters.get('generation');
+      if (transport) {
+        transport.cancelScheduledValues(0);
+        this.generation = (this.generation % 65535) + 1;
+        transport.setValueAtTime(this.generation, when);
+      }
+    }
+    this.dspRunning = true;
+    scheduleDR3FilterCurves(
+      dsp.parameters,
+      this.filterCurves,
+      this.ctx,
+      from,
+      when,
+      Math.max(0, this.mediaDuration - from),
+      this.rate,
+    );
+  }
+
+  setChartEffects(chart: SongEffectChart | null, eq: number, gater: number) {
+    this.prepareFilters(chart, eq, this.filterLeadMs);
+    this.prepareGater(chart, gater);
+    this.rescheduleEffects(true, true);
+  }
+
+  setEffectLevels(chart: SongEffectChart | null, eq: number, gater: number) {
+    const changeEQ = eq !== this.filterLevel;
+    const changeGater = gater !== this.gaterLevel;
+    if (changeEQ) this.prepareFilters(chart, eq, this.filterLeadMs);
+    if (changeGater) this.prepareGater(chart, gater);
+    this.rescheduleEffects(changeEQ, changeGater);
+  }
+
+  private rescheduleEffects(changeEQ: boolean, changeGater: boolean) {
+    if (!this.playing || (!changeEQ && !changeGater)) return;
+    const when = Math.max(this.sourceStart, this.ctx.currentTime);
+    const from = Math.max(0, this.sourceStartSongTime + (when - this.sourceStart) * this.rate);
+    if (changeGater) this.scheduleGater(from, when);
+    if (changeEQ) this.scheduleFilters(from, when);
   }
 
   /** Chart offset (seconds, editor sign convention) and mp3 encoder-delay correction. */
@@ -175,6 +395,7 @@ export class SongClock {
 
   dispose() {
     this.unload();
+    this.removeFilterNode();
     this.ctx.close().catch(() => {});
   }
 
@@ -195,10 +416,19 @@ export class SongClock {
     source.connect(this.musicGain);
     if (media >= 0) {
       if (media >= buffer.duration) return;
+      this.sourceStart = when;
+      this.sourceStartSongTime = media;
+      this.scheduleGater(media, when);
+      this.scheduleFilters(media, when, true);
       source.start(when, media);
     } else {
       // Positive chart offset: the music starts after the timeline does.
-      source.start(when + -media / this.rate, 0);
+      const delayedStart = when + -media / this.rate;
+      this.sourceStart = delayedStart;
+      this.sourceStartSongTime = 0;
+      this.scheduleGater(0, delayedStart);
+      this.scheduleFilters(0, delayedStart, true);
+      source.start(delayedStart, 0);
     }
     source.onended = () => {
       if (this.source !== source) return;
@@ -209,6 +439,18 @@ export class SongClock {
   }
 
   private stopSource() {
+    if (this.filterDSP && this.dspRunning) {
+      const transport = this.filterDSP.parameters.get('generation');
+      if (transport) {
+        transport.cancelScheduledValues(0);
+        transport.setValueAtTime(0, this.ctx.currentTime);
+      }
+      this.dspRunning = false;
+    }
+    const gaterParam = this.gaterGain.gain;
+    gaterParam.cancelScheduledValues(this.ctx.currentTime);
+    gaterParam.setValueAtTime(1, this.ctx.currentTime);
+
     const source = this.source;
     if (!source) return;
     this.source = null;
