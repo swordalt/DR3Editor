@@ -861,8 +861,8 @@ export default function Editor({
       return () => window.cancelIdleCallback(idleCallbackId);
     }
 
-    const timeoutId = window.setTimeout(warmWorker, 250);
-    return () => window.clearTimeout(timeoutId);
+    const timeoutId = globalThis.setTimeout(warmWorker, 250);
+    return () => globalThis.clearTimeout(timeoutId);
   }, []);
 
   // Music runs through the song clock's gain node; its output latency is compensated in
@@ -2314,7 +2314,7 @@ export default function Editor({
             id: nextId,
             time: getTimeFromTimepos(pasteTimepos + copiedTimepos - baseTimepos),
             lane: shouldMirrorPaste
-              ? getMirroredNoteLane(note)
+              ? getMirroredNoteLane(note as Note)
               : note.lane,
             parentId: nextParentId,
           };
@@ -2870,7 +2870,7 @@ export default function Editor({
     };
 
     // Queue BPM/Time Signature change indicators on the right side.
-    getBeatIndexedEntriesInRange(bpmIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: changeBeat, change, id }) => {
+    getBeatIndexedEntriesInRange(bpmIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: changeBeat, change, id }: any) => {
       const y = hitLineY - (changeBeat - currentBeat) * pixelsPerBeat;
 
       if (y > 0 && y < height) {
@@ -2883,7 +2883,7 @@ export default function Editor({
     });
 
     // Queue speed change indicators above BPM changes at the same time position.
-    getBeatIndexedEntriesInRange(speedIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: scBeat, change: sc, id }) => {
+    getBeatIndexedEntriesInRange(speedIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: scBeat, change: sc, id }: any) => {
       const y = hitLineY - (scBeat - currentBeat) * pixelsPerBeat;
 
       if (y > 0 && y < height) {
@@ -3465,7 +3465,7 @@ export default function Editor({
             return;
           }
 
-          const parentEntry = copiedPreviewNoteById.get(note.parentId);
+          const parentEntry = copiedPreviewNoteById.get(note.parentId) as { note: Note; previewY: number } | undefined;
           if (!parentEntry) {
             return;
           }
@@ -4323,7 +4323,7 @@ export default function Editor({
   const getExportFileHandle = async (
     suggestedName: string,
     errorLabel: string,
-    fileType = {
+    fileType: { description: string; accept: Record<string, string[]> } = {
       description: text.editor.zipArchive,
       accept: { 'application/zip': ['.zip'] },
     },
@@ -4787,7 +4787,7 @@ export default function Editor({
         ? { ...note, time: pendingUpdate.time, lane: pendingUpdate.lane }
         : note
     ));
-    const sourceNotesById = new Map(sourceNotes.map(note => [note.id, note]));
+    const sourceNotesById = new Map<number, Note>(sourceNotes.map(note => [note.id, note]));
     const startNote = sourceNotesById.get(startId);
     const endNote = sourceNotesById.get(endId);
 

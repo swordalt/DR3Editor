@@ -94,6 +94,7 @@ export default function EditorLayout(props: any) {
     isExportMenuOpen,
     isPreviewMenuOpen,
     isExportDisabled,
+    noteCount,
     hasExportAudioFile,
     hasExportIncompatibleTimeSignature,
     hasUnsupportedFormattedExportNoteTypes,
@@ -350,6 +351,7 @@ export default function EditorLayout(props: any) {
           isExportMenuOpen={isExportMenuOpen}
           isPreviewMenuOpen={isPreviewMenuOpen}
           isExportDisabled={isExportDisabled}
+          noteCount={noteCount}
           hasExportAudioFile={hasExportAudioFile}
           hasExportIncompatibleTimeSignature={hasExportIncompatibleTimeSignature}
           hasUnsupportedFormattedExportNoteTypes={hasUnsupportedFormattedExportNoteTypes}
@@ -359,7 +361,6 @@ export default function EditorLayout(props: any) {
           effectiveGridZoom={effectiveGridZoom}
           pixelsPerBeat={pixelsPerBeat}
           playbackSpeed={playbackSpeed}
-          bpmChanges={bpmChanges}
           progressBarRef={progressBarRef}
           timeDisplayRef={timeDisplayRef}
           isDraggingProgress={isDraggingProgress}

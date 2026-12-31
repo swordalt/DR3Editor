@@ -270,7 +270,7 @@ const sortByName = <T extends { name: string }>(files: T[]) => (
 );
 
 const waitForPaint = () => new Promise<void>((resolve) => {
-  requestAnimationFrame(() => requestAnimationFrame(resolve));
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
 });
 
 function ImportLoadingOverlay({
@@ -907,7 +907,7 @@ export default function App() {
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFiles = Array.from(e.target.files ?? []);
+    const selectedFiles = Array.from<File>(e.target.files ?? []);
     const file = selectedFiles[0];
     if (file) {
       resetEditorState();

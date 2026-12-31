@@ -108,11 +108,12 @@ export default function EditorFilePreviewModal({
     const result = onSaveChartText(draftTextContent);
 
     if (!result.ok) {
+      const failure = result as { ok: false; lineNumber: number; message: string };
       setChartTextError({
-        lineNumber: result.lineNumber,
-        message: result.message,
+        lineNumber: failure.lineNumber,
+        message: failure.message,
       });
-      window.requestAnimationFrame(() => focusChartLine(result.lineNumber));
+      window.requestAnimationFrame(() => focusChartLine(failure.lineNumber));
       return;
     }
 

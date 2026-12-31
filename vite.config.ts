@@ -9,7 +9,7 @@ export default defineConfig(({mode}) => {
   const base = env.VITE_BASE_PATH || '/';
   return {
     base,
-    plugins: [react(), tailwindcss(), effectTextures()],
+    plugins: [react(), tailwindcss(), effectTextures() as any],
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
     },

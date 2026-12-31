@@ -99,7 +99,7 @@ export default function EditorLeftSpeedPanel(props: any) {
                   rowHeight={36}
                     getKey={(_, index) => index}
                     className="min-h-0 flex-1 pr-1 text-sm text-neutral-300"
-                    renderRow={(change, index, style) => (
+                    renderRow={(change: any, index, style) => (
                     <div style={style} className={`${speedChangeGridClass} items-center`}>
                       <button
                         type="button"

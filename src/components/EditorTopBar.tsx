@@ -264,7 +264,7 @@ export default function EditorTopBar({
               {projectData?.songName || text.editor.untitledProject}
             </div>
             <div className="mt-0.5 min-w-0 truncate text-[11px] font-medium leading-tight text-neutral-400">
-              {projectData?.songArtist || text.editor.songArtist}
+              {projectData?.songArtist || text.modal.songArtist}
             </div>
           </div>
           {projectData && (

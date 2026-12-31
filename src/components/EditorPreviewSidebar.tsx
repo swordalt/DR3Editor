@@ -121,9 +121,9 @@ export default function EditorPreviewSidebar({
       {isLeftPanelContentVisible && (
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         <div className="text-xs font-semibold uppercase tracking-wider text-neutral-500">{text.sidebar.previewMode}</div>
-        <PreviewSettingSection title="Notes">
+        <PreviewSettingSection title={text.sidebar.notes}>
           <PreviewSettingSlider
-            label="Scroll speed"
+            label={text.sidebar.previewScrollSpeed}
             value={viewer3DSettings.scrollSpeed}
             min={1}
             max={15}
@@ -132,7 +132,7 @@ export default function EditorPreviewSidebar({
             onChange={(scrollSpeed) => update({ scrollSpeed })}
           />
           <PreviewSettingSlider
-            label="Tap arrow size"
+            label={text.sidebar.previewTapArrowSize}
             value={viewer3DSettings.tapArrowSize}
             min={1}
             max={4}
@@ -140,7 +140,7 @@ export default function EditorPreviewSidebar({
             onChange={(tapArrowSize) => update({ tapArrowSize })}
           />
           <PreviewSettingSlider
-            label="Flick arrow size"
+            label={text.sidebar.previewFlickArrowSize}
             value={viewer3DSettings.flickArrowSize}
             min={1}
             max={4}
@@ -148,7 +148,7 @@ export default function EditorPreviewSidebar({
             onChange={(flickArrowSize) => update({ flickArrowSize })}
           />
           <PreviewSettingSlider
-            label="Arrow opacity"
+            label={text.sidebar.previewArrowOpacity}
             value={viewer3DSettings.arrowOpacity}
             min={0}
             max={3}
@@ -156,9 +156,9 @@ export default function EditorPreviewSidebar({
             onChange={(arrowOpacity) => update({ arrowOpacity })}
           />
         </PreviewSettingSection>
-        <PreviewSettingSection title="Measure lines">
+        <PreviewSettingSection title={text.sidebar.previewMeasureLines}>
           <PreviewSettingSlider
-            label="Measure line thickness"
+            label={text.sidebar.previewMeasureLineThickness}
             value={viewer3DSettings.measureLineWidth}
             min={0}
             max={measure.thickness.maxLevel}
@@ -166,7 +166,7 @@ export default function EditorPreviewSidebar({
             onChange={(measureLineWidth) => update({ measureLineWidth })}
           />
           <PreviewSettingSlider
-            label="Measure line opacity"
+            label={text.sidebar.previewMeasureLineOpacity}
             value={viewer3DSettings.measureLineOpacity}
             min={0}
             max={measure.opacity.maxLevel}
@@ -174,17 +174,17 @@ export default function EditorPreviewSidebar({
             onChange={(measureLineOpacity) => update({ measureLineOpacity })}
           />
         </PreviewSettingSection>
-        <PreviewSettingSection title="Effects">
+        <PreviewSettingSection title={text.sidebar.previewEffects}>
           <PreviewSettingToggle
-            label="Hit effects"
+            label={text.sidebar.previewHitEffects}
             isEnabled={viewer3DSettings.hitEffects}
-            ariaLabel="Toggle hit effects"
+            ariaLabel={text.sidebar.previewToggleHitEffects}
             onToggle={() => update({ hitEffects: !viewer3DSettings.hitEffects })}
           />
         </PreviewSettingSection>
-        <PreviewSettingSection title="Audio effects">
+        <PreviewSettingSection title={text.sidebar.previewAudioEffects}>
           <PreviewSettingSlider
-            label="ParamEQ"
+            label={text.sidebar.previewParamEQ}
             value={viewer3DSettings.effectParamEQLevel}
             min={0}
             max={10}
@@ -192,7 +192,7 @@ export default function EditorPreviewSidebar({
             onChange={(effectParamEQLevel) => update({ effectParamEQLevel })}
           />
           <PreviewSettingSlider
-            label="Gater"
+            label={text.sidebar.previewGater}
             value={viewer3DSettings.effectGater}
             min={0}
             max={10}

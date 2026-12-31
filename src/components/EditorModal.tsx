@@ -58,7 +58,9 @@ export default function EditorModal({
     setFormData({ ...formData, [field]: stripInputWhitespace(formData[field]) });
   };
   const commitValidatedMetadataField = (field: MetadataField) => {
-    sanitizeMetadataField(field);
+    if (field !== 'songFile') {
+      sanitizeMetadataField(field);
+    }
     showMetadataFieldValidation(field);
   };
 

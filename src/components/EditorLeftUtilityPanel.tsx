@@ -132,9 +132,9 @@ export default function EditorLeftUtilityPanel(props: any) {
                       items={chartIssues}
                       rowHeight={124}
                       overscan={8}
-                      getKey={(issue) => issue.id}
+                      getKey={(issue: any) => issue.id}
                       className="min-h-0 flex-1 pr-1"
-                      renderRow={(issue, _index, style) => (
+                      renderRow={(issue: any, _index, style) => (
                         <div style={style} className="pb-2">
                           <div className="flex h-[116px] flex-col rounded-lg border border-amber-500/20 bg-amber-500/10 p-3">
                             <div className="flex items-start justify-between gap-2">
@@ -199,9 +199,9 @@ export default function EditorLeftUtilityPanel(props: any) {
                       items={visibleOperationHistory}
                       rowHeight={116}
                       overscan={8}
-                      getKey={(entry) => entry.id}
+                      getKey={(entry: any) => entry.id}
                       className="min-h-0 flex-1 pr-1"
-                      renderRow={(entry, _index, style) => {
+                      renderRow={(entry: any, _index, style) => {
                         const isUndone = undoneOperationIds.has(entry.id);
 
                         return (

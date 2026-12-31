@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Dispatch, ReactNode, SetStateAction } from 'react';
+import type { Dispatch, ReactNode, SetStateAction, UIEvent } from 'react';
 import { CheckCircle2, ChevronRight, Loader2, XCircle } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type {
@@ -197,7 +197,7 @@ function VirtualizedList<T>({
     });
   }, []);
 
-  const handleScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
+  const handleScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     pendingScrollTopRef.current = event.currentTarget.scrollTop;
 
     if (scrollFrameRef.current !== null) return;
@@ -259,15 +259,16 @@ function VirtualizedList<T>({
           const index = visibleStartIndex + sliceIndex;
 
           return (
-            <VirtualizedListItem
-              key={getKey(item, index)}
-              item={item}
-              index={index}
-              offset={offsets[index]}
-              className={getItemClassName?.(item, index) ?? ''}
-              renderItem={renderItem}
-              onSizeChange={updateItemSize}
-            />
+            <div key={getKey(item, index)}>
+              <VirtualizedListItem
+                item={item}
+                index={index}
+                offset={offsets[index]}
+                className={getItemClassName?.(item, index) ?? ''}
+                renderItem={renderItem}
+                onSizeChange={updateItemSize}
+              />
+            </div>
           );
         })}
       </div>
@@ -1142,8 +1143,8 @@ export default function EditorOverlays({
             <VirtualizedList
               items={hotkeyRows}
               estimateSize={86}
-              getKey={(row, index) => row.kind === 'group' ? `group-${row.groupTitle}` : `binding-${row.groupTitle}-${row.keys.join('-')}-${index}`}
-              renderItem={(row) => renderHotkeyRow(row)}
+              getKey={(row: any, index) => row.kind === 'group' ? `group-${row.groupTitle}` : `binding-${row.groupTitle}-${row.keys.join('-')}-${index}`}
+              renderItem={(row: any) => renderHotkeyRow(row)}
               className="px-6 py-6"
             />
             <div className={dialogFooterClassName}>
