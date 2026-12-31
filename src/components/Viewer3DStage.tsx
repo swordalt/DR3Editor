@@ -14,6 +14,8 @@ interface Viewer3DStageProps {
   /** Song time in ms, read once per frame. */
   getSongMs: () => number;
   isPlaying: () => boolean;
+  /** Optional post-DSP audio analyser node for live spectrum rendering. */
+  getAnalyser?: () => AnalyserNode | null;
   /** Lazily built DR3 chart text; only called when the chart revision changed while active. */
   getChartText: () => string;
   chartRevision: unknown;
@@ -32,6 +34,7 @@ export default function Viewer3DStage({
   isActive,
   getSongMs,
   isPlaying,
+  getAnalyser,
   getChartText,
   chartRevision,
   chartMeta,
@@ -44,8 +47,8 @@ export default function Viewer3DStage({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<Viewer3D | null>(null);
   const shownRevisionRef = useRef<unknown>(undefined);
-  const callbacksRef = useRef({ getSongMs, isPlaying, getChartText, onStats });
-  callbacksRef.current = { getSongMs, isPlaying, getChartText, onStats };
+  const callbacksRef = useRef({ getSongMs, isPlaying, getAnalyser, getChartText, onStats });
+  callbacksRef.current = { getSongMs, isPlaying, getAnalyser, getChartText, onStats };
   const [hasActivated, setHasActivated] = useState(isActive);
   const [viewerVersion, setViewerVersion] = useState(0);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -67,6 +70,7 @@ export default function Viewer3DStage({
         assetBase: ASSET_BASE,
         clock: () => callbacksRef.current.getSongMs(),
         isPlaying: () => callbacksRef.current.isPlaying(),
+        getAnalyser: () => callbacksRef.current.getAnalyser?.() ?? null,
         onStats: (stats) => callbacksRef.current.onStats?.(stats),
       });
     } catch (error) {

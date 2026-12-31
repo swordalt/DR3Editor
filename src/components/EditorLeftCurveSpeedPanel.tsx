@@ -3,7 +3,7 @@ import {
   CURVE_EASING_FAMILY_OPTIONS,
   CURVE_EASING_TYPE_OPTIONS,
 } from '../editor/editorViewConstants';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, useTranslations } from '../lang';
 import { stripInputWhitespace } from '../utils/inputSanitization';
 import type { CurveEasingFamily, CurveEasingType } from '../editor/editorLocalTypes';
 
@@ -32,7 +32,7 @@ export default function EditorLeftCurveSpeedPanel(props: any) {
     speedCurveMessage,
     setSpeedCurveMessage,
   } = props;
-  const text = translations;
+  const text = useTranslations();
 
   return (
     <>

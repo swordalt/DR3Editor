@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { ArrowLeft, ChevronDown, ChevronRight, X } from 'lucide-react';
 import CommitInput from './CommitInput';
 import VirtualizedChangeList from './VirtualizedChangeList';
@@ -16,7 +16,7 @@ import {
   operationCategoryStyles,
 } from '../editor/editorHistory';
 import { getBpmChangeTimepos } from '../utils/editorUtils';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 import type { CurveEasingFamily, CurveEasingType } from '../editor/editorLocalTypes';
 import type { MetadataField } from '../editor/metadataValidation';
 export default function EditorLeftEditInfoPanel(props: any) {
@@ -88,8 +88,10 @@ export default function EditorLeftEditInfoPanel(props: any) {
     visibleOperationHistory,
     undoneOperationIds,
   } = props;
-  const text = translations;
-  const [isFileTableOpen, setIsFileTableOpen] = useState(false);
+  const text = useTranslations();
+  const [isFileTableOpen, setIsFileTableOpen] = useState(true);
+  const [isAudioDragOver, setIsAudioDragOver] = useState(false);
+  const [isIllustrationDragOver, setIsIllustrationDragOver] = useState(false);
   const getMetadataInputClassName = (field: MetadataField) => (
     `w-full p-2 text-sm bg-neutral-800 rounded border outline-none ${invalidMetadataFields[field] ? 'border-red-500 focus:border-red-400' : 'border-neutral-700 focus:border-indigo-500'}`
   );
@@ -124,8 +126,7 @@ export default function EditorLeftEditInfoPanel(props: any) {
     event.currentTarget.blur();
     void handleConfirm({ formDataOverride: sanitizedFormData, stayInEditInfo: true });
   };
-  const handleSidebarAudioFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const songFile = event.target.files?.[0] || null;
+  const applyAudioFile = (songFile: File | null) => {
     if (!songFile) return;
 
     const nextFormData = { ...formData, songFile };
@@ -133,13 +134,34 @@ export default function EditorLeftEditInfoPanel(props: any) {
     showMetadataFieldValidation('songFile');
     void handleConfirm({ formDataOverride: nextFormData, stayInEditInfo: true });
   };
-  const handleSidebarIllustrationFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const songIllustration = event.target.files?.[0] || null;
+  const applyIllustrationFile = (songIllustration: File | null) => {
     if (!songIllustration) return;
 
     const nextFormData = { ...formData, songIllustration };
     setFormData(nextFormData);
     void handleConfirm({ formDataOverride: nextFormData, stayInEditInfo: true });
+  };
+  const handleSidebarAudioFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    applyAudioFile(event.target.files?.[0] || null);
+  };
+  const handleSidebarIllustrationFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    applyIllustrationFile(event.target.files?.[0] || null);
+  };
+  const handleAudioDrop = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault();
+    setIsAudioDragOver(false);
+    const file = event.dataTransfer.files?.[0] || null;
+    if (file && file.type.startsWith('audio/')) {
+      applyAudioFile(file);
+    }
+  };
+  const handleIllustrationDrop = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault();
+    setIsIllustrationDragOver(false);
+    const file = event.dataTransfer.files?.[0] || null;
+    if (file && file.type.startsWith('image/')) {
+      applyIllustrationFile(file);
+    }
   };
 
   return (
@@ -162,7 +184,7 @@ export default function EditorLeftEditInfoPanel(props: any) {
                 className="flex flex-col gap-3 overflow-y-auto flex-1 pr-1 pb-4"
               >
                 <div className="rounded border border-yellow-500/40 bg-yellow-500/10 px-3 py-2 text-xs font-medium text-yellow-200">
-                  * means a required field
+                  {text.modal.requiredFieldNotice}
                 </div>
                 <div>
                   <label className="block text-xs text-neutral-400 mb-1">{text.modal.songIdRequired}</label>
@@ -200,9 +222,26 @@ export default function EditorLeftEditInfoPanel(props: any) {
                 <div>
                   <label className="block text-xs text-neutral-400 mb-1">{text.sidebar.audioFileRequired}</label>
                   <label
-                    className={`flex flex-col items-center justify-center w-full h-12 border-2 border-dashed rounded cursor-pointer hover:border-indigo-500 hover:bg-neutral-800/50 transition-colors ${invalidMetadataFields.songFile ? 'border-red-500' : 'border-neutral-700'}`}
+                    className={`flex flex-col items-center justify-center w-full h-12 border-2 border-dashed rounded cursor-pointer transition-colors ${
+                      isAudioDragOver
+                        ? 'border-indigo-400 bg-indigo-500/15'
+                        : invalidMetadataFields.songFile
+                          ? 'border-red-500 hover:border-indigo-500 hover:bg-neutral-800/50'
+                          : 'border-neutral-700 hover:border-indigo-500 hover:bg-neutral-800/50'
+                    }`}
                     tabIndex={0}
                     onBlur={() => showMetadataFieldValidation('songFile')}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'copy';
+                      if (!isAudioDragOver) setIsAudioDragOver(true);
+                    }}
+                    onDragLeave={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        setIsAudioDragOver(false);
+                      }
+                    }}
+                    onDrop={handleAudioDrop}
                   >
                     <p className="text-xs text-neutral-400 truncate w-full px-2 text-center">
                       {formData.songFile ? <span className="font-semibold text-indigo-400">{formData.songFile.name}</span> : <span>{text.sidebar.uploadAudio}</span>}
@@ -212,7 +251,24 @@ export default function EditorLeftEditInfoPanel(props: any) {
                 </div>
                 <div>
                   <label className="block text-xs text-neutral-400 mb-1">{text.sidebar.illustration}</label>
-                  <label className="group flex flex-col items-center justify-center w-full h-20 border-2 border-dashed border-neutral-700 rounded cursor-pointer hover:border-indigo-500 hover:bg-neutral-800/50 transition-colors relative overflow-hidden">
+                  <label
+                    className={`group flex flex-col items-center justify-center w-full h-20 border-2 border-dashed rounded cursor-pointer transition-colors relative overflow-hidden ${
+                      isIllustrationDragOver
+                        ? 'border-indigo-400 bg-indigo-500/15'
+                        : 'border-neutral-700 hover:border-indigo-500 hover:bg-neutral-800/50'
+                    }`}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'copy';
+                      if (!isIllustrationDragOver) setIsIllustrationDragOver(true);
+                    }}
+                    onDragLeave={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        setIsIllustrationDragOver(false);
+                      }
+                    }}
+                    onDrop={handleIllustrationDrop}
+                  >
                     {illustrationPreview && (
                       <>
                         <img src={illustrationPreview} alt={text.sidebar.previewImageAlt} className="absolute inset-0 w-full h-full object-cover" />

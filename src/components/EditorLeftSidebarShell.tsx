@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 
 export interface LeftSidebarShellProps {
   isLeftPanelCompact: boolean;
@@ -15,7 +15,7 @@ export default function EditorLeftSidebarShell({
   toggleLeftPanelCompact,
   children,
 }: LeftSidebarShellProps & { children: ReactNode }) {
-  const text = translations;
+  const text = useTranslations();
 
   return (
     <aside

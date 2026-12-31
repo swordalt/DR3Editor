@@ -15,7 +15,7 @@ import {
 } from '../editor/editorHistory';
 import { formatTime, getBpmChangeTimepos } from '../utils/editorUtils';
 import { stripInputWhitespace } from '../utils/inputSanitization';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, useTranslations } from '../lang';
 import type { CurveEasingFamily, CurveEasingType } from '../editor/editorLocalTypes';
 export default function EditorLeftCurvePanel(props: any) {
   const {
@@ -91,7 +91,7 @@ export default function EditorLeftCurvePanel(props: any) {
     visibleOperationHistory,
     undoneOperationIds,
   } = props;
-  const text = translations;
+  const text = useTranslations();
 
   return (
     <>

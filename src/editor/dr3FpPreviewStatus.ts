@@ -1,4 +1,4 @@
-import { translations } from '../lang';
+import { getTranslations } from '../lang';
 
 export const DR3FP_PREVIEW_RECEIVER_ORIGIN = 'http://127.0.0.1:27373';
 export const DR3FP_PREVIEW_RECEIVER_TIMEOUT_MS = 30_000;
@@ -11,8 +11,8 @@ export type Dr3FpPreviewFailureKind = 'export' | 'launch' | 'receiver' | 'upload
 export interface Dr3FpPreviewStatus {
   stage: Dr3FpPreviewStage;
   failureKind?: Dr3FpPreviewFailureKind;
-  title: string;
-  message: string;
+  readonly title: string;
+  readonly message: string;
   detail?: string;
 }
 
@@ -35,37 +35,23 @@ export class Dr3FpPreviewError extends Error {
   }
 }
 
+const createStageStatus = (stage: Exclude<Dr3FpPreviewStage, 'failed'>): Dr3FpPreviewStatus => ({
+  stage,
+  get title() {
+    return getTranslations().dr3FpStatus[stage].title;
+  },
+  get message() {
+    return getTranslations().dr3FpStatus[stage].message;
+  },
+});
+
 export const DR3FP_PREVIEW_STATUS: Record<Exclude<Dr3FpPreviewStage, 'failed'>, Dr3FpPreviewStatus> = {
-  idle: {
-    stage: 'idle',
-    title: translations.dr3FpStatus.idle.title,
-    message: translations.dr3FpStatus.idle.message,
-  },
-  exporting: {
-    stage: 'exporting',
-    title: translations.dr3FpStatus.exporting.title,
-    message: translations.dr3FpStatus.exporting.message,
-  },
-  launching: {
-    stage: 'launching',
-    title: translations.dr3FpStatus.launching.title,
-    message: translations.dr3FpStatus.launching.message,
-  },
-  receiver: {
-    stage: 'receiver',
-    title: translations.dr3FpStatus.receiver.title,
-    message: translations.dr3FpStatus.receiver.message,
-  },
-  uploading: {
-    stage: 'uploading',
-    title: translations.dr3FpStatus.uploading.title,
-    message: translations.dr3FpStatus.uploading.message,
-  },
-  complete: {
-    stage: 'complete',
-    title: translations.dr3FpStatus.complete.title,
-    message: translations.dr3FpStatus.complete.message,
-  },
+  idle: createStageStatus('idle'),
+  exporting: createStageStatus('exporting'),
+  launching: createStageStatus('launching'),
+  receiver: createStageStatus('receiver'),
+  uploading: createStageStatus('uploading'),
+  complete: createStageStatus('complete'),
 };
 
 export const createDr3FpPreviewFailureStatus = (
@@ -75,7 +61,9 @@ export const createDr3FpPreviewFailureStatus = (
 ): Dr3FpPreviewStatus => ({
   stage: 'failed',
   failureKind: kind,
-  title: translations.dr3FpStatus.failures[kind],
+  get title() {
+    return getTranslations().dr3FpStatus.failures[kind];
+  },
   message,
   detail,
 });

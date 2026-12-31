@@ -10,6 +10,7 @@ import { Spectrum } from './spectrum.js';
 import { Hud } from './hud.js';
 import { loadImage } from './ui-canvas.js';
 import { HitEffects, JudgeSprites } from './particles.js';
+import * as measure from './measure-settings.js';
 
 export interface Viewer3DSettings {
   /** 1-15, the game's labelled scroll speed. */
@@ -22,6 +23,16 @@ export interface Viewer3DSettings {
   arrowOpacity: number;
   /** Hit particles on/off; the PERFECT text always shows. */
   hitEffects: boolean;
+  /** Combine overlapping hit effects of the same preset at nearly identical positions and sizes. */
+  mergeHitEffects: boolean;
+  /** 0-3, level into measure-settings thickness scale. */
+  measureLineWidth: number;
+  /** 0-3, level into measure-settings opacity scale. */
+  measureLineOpacity: number;
+  /** 0-10, DR3 ParamEQ / Highpass / Lowpass filter intensity. */
+  effectParamEQLevel: number;
+  /** 0-10, DR3 Gater attenuation intensity. */
+  effectGater: number;
 }
 
 /** The standalone viewer's stats readout, averaged over each report window. */
@@ -76,6 +87,8 @@ export interface Viewer3DOptions {
   /** Song time in ms (audio buffer position minus encoder delay). */
   clock: () => number;
   isPlaying: () => boolean;
+  /** Post-DSP audio analyser node for live spectrum rendering. */
+  getAnalyser?: () => AnalyserNode | null;
   /** Called about every 500ms while the frame loop runs. */
   onStats?: (stats: Viewer3DStats) => void;
 }
@@ -86,12 +99,15 @@ export const VIEWER3D_DEFAULT_SETTINGS: Viewer3DSettings = {
   flickArrowSize: DEFAULTS.flickSize,
   arrowOpacity: DEFAULTS.tapAlpha,
   hitEffects: true,
+  mergeHitEffects: false,
+  measureLineWidth: 1,
+  measureLineOpacity: 1,
+  effectParamEQLevel: 7,
+  effectGater: 7,
 };
 
 // A chart with no notes, so the stage renders before any chart is loaded.
 const EMPTY_CHART = '#OFFSET=0;\n#BEAT=1;\n#BPM_NUMBER=1;\n#BPM [0]=120;\n#BPMS[0]=0;\n';
-// The song's own volumeScale (AUDIO_DEFAULTS in the viewer), which the spectrum is calibrated to.
-const MUSIC_VOLUME_SCALE = 0.5;
 // While a tab is hidden rAF stops but the song keeps playing; a frame that jumps further than this
 // is a seek, not a step, or every skipped note would be judged (and spawn effects) at once.
 const MAX_STEP_MS = 250;
@@ -112,18 +128,24 @@ function normalizeSettings(s: Viewer3DSettings): Viewer3DSettings {
     flickArrowSize: clamp(s.flickArrowSize, sizeLo, sizeHi, 1, d.flickArrowSize),
     arrowOpacity: clamp(s.arrowOpacity, alphaLo, alphaHi, 1, d.arrowOpacity),
     hitEffects: typeof s.hitEffects === 'boolean' ? s.hitEffects : d.hitEffects,
+    mergeHitEffects: typeof s.mergeHitEffects === 'boolean' ? s.mergeHitEffects : d.mergeHitEffects,
+    measureLineWidth: clamp(s.measureLineWidth, 0, measure.thickness.maxLevel, 1, d.measureLineWidth),
+    measureLineOpacity: clamp(s.measureLineOpacity, 0, measure.opacity.maxLevel, 1, d.measureLineOpacity),
+    effectParamEQLevel: clamp(s.effectParamEQLevel, 0, 10, 1, d.effectParamEQLevel),
+    effectGater: clamp(s.effectGater, 0, 10, 1, d.effectGater),
   };
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the vendored viewer modules are untyped JS */
 export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
-  const { canvas, assetBase, clock, isPlaying, onStats } = opts;
+  const { canvas, assetBase, clock, isPlaying, getAnalyser, onStats } = opts;
   const songMs = () => {
     const t = clock();
     return Number.isFinite(t) ? t : 0;
   };
 
   const renderer: any = new SceneRenderer(canvas);
+  const inView = renderer.inView.bind(renderer);
   const hud: any = new Hud(renderer);
   const hitEffects: any = new HitEffects(renderer.mainRoot);
   const judgeSprites: any = new JudgeSprites(renderer.mainRoot);
@@ -148,9 +170,9 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
   let spectrum: any = null;
 
   // Judge() under autoplay: every note is a PERFECT-J, with the hit effect for its kind.
-  const onJudge = (note: any, x: number) => {
-    judgeSprites.spawn('perfectJ', x);
-    hitEffects.spawn(note.kind, x, note.width);
+  const onJudge = (note: any, x: number, age = 0) => {
+    judgeSprites.spawn('perfectJ', x, age);
+    hitEffects.enqueue(note.kind, x, note.width, age);
   };
   const clearEffects = () => {
     hitEffects.clear();
@@ -158,13 +180,20 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
   };
 
   const applySettings = () => {
+    hitEffects.enabled = settings.hitEffects;
+    hitEffects.mergeOverlaps = settings.mergeHitEffects;
+    if (!settings.hitEffects) hitEffects.clear();
+    if (stageBuilt) {
+      renderer.setMeasureLineStyle({
+        width: measure.thickness.value(settings.measureLineWidth),
+        opacity: measure.opacity.value(settings.measureLineOpacity),
+      });
+    }
     if (!playfield) return;
     playfield.setNoteSpeed(settings.scrollSpeed * 2); // the game's noteSpeed is twice the labelled speed
     const style = arrorStyle(settings.tapArrowSize, settings.flickArrowSize, settings.arrowOpacity);
     Object.assign(playfieldSettings, style);
     playfield.setArrorStyle(style);
-    hitEffects.enabled = settings.hitEffects;
-    if (!settings.hitEffects) hitEffects.clear();
   };
 
   const applyChartMeta = () => {
@@ -228,28 +257,33 @@ export function createViewer3D(opts: Viewer3DOptions): Viewer3D {
     const cpuStart = performance.now();
     const playing = isPlaying();
     const now = songMs();
+    // Effects run on game time: frozen while paused, like the rest of the scene.
+    const effectDt = playing ? dt : 0;
+    hitEffects.update(effectDt);
+    judgeSprites.update(effectDt);
     // A jump forward past one frame's worth, or any step backwards, is a seek: re-place every note
     // instead of stepping, and drop the effects of the time left behind.
     if (now > prevSongMs + MAX_STEP_MS || now < prevSongMs - 1) {
       clearEffects();
       playfield.seek(now);
     } else {
-      playfield.update(now, dt);
+      playfield.update(now, dt, effectDt);
     }
     prevSongMs = now;
     const durationMs = audioBuffer ? audioBuffer.duration * 1000 - bufferOffsetMs : chartDuration;
     hud.update(now, dt, durationMs > 0 ? Math.min(1, Math.max(0, now / durationMs)) : 0);
-    if (spectrum) {
-      const seconds = playing && audioBuffer ? (now + bufferOffsetMs) / 1000 : null;
-      renderer.setSpectrum(spectrum.update(audioBuffer, null, seconds, dt, MUSIC_VOLUME_SCALE));
+    const analyser = getAnalyser?.() ?? null;
+    if (analyser && (!spectrum || spectrum.sampleRate !== analyser.context.sampleRate)) {
+      spectrum = new Spectrum(analyser.context.sampleRate);
+      spectrum.sampleRate = analyser.context.sampleRate;
     }
-    // Effects run on game time: frozen while paused, like the rest of the scene.
-    const effectDt = playing ? dt : 0;
-    hitEffects.update(effectDt);
-    judgeSprites.update(effectDt);
+    if (spectrum) {
+      renderer.setSpectrum(spectrum.update(playing ? analyser : null, dt));
+    }
     renderer.drawFrame(playfield, (camera: unknown) => {
-      hitEffects.draw(camera);
-      judgeSprites.draw();
+      hitEffects.flush(inView);
+      hitEffects.draw(camera, inView);
+      judgeSprites.draw(inView);
     });
     statsCpuMs += performance.now() - cpuStart;
     statsFrames++;

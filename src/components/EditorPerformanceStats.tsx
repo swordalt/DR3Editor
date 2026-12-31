@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, useTranslations } from '../lang';
 import type { Viewer3DStats } from '../viewer3d/embed';
 
 export interface EditorDevStatsRefs {
@@ -33,7 +33,7 @@ export default function EditorPerformanceStats({
   onMouseEnter: () => void;
   onMouseLeave: () => void;
 }) {
-  const text = translations;
+  const text = useTranslations();
   const panelClassName = isBackdropBlurDisabled
     ? 'border-neutral-700 bg-neutral-950 shadow-2xl shadow-black/40'
     : 'border-neutral-700 bg-neutral-950/90 shadow-2xl shadow-black/40 backdrop-blur';

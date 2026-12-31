@@ -263,7 +263,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerRequest>) => {
       ...result,
     };
 
-    self.postMessage(response, [result.zipBuffer]);
+    (self as unknown as { postMessage(message: unknown, transfer: Transferable[]): void }).postMessage(response, [result.zipBuffer]);
   } catch (err) {
     const response: ExportWorkerResponse = {
       requestId: request.requestId,

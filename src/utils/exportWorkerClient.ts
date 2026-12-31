@@ -32,7 +32,7 @@ const createWorker = () => {
       return;
     }
 
-    pendingRequest.reject(new Error(response.error || 'Export worker failed'));
+    pendingRequest.reject(new Error((response as { error?: string }).error || 'Export worker failed'));
   };
 
   worker.onerror = (event) => {

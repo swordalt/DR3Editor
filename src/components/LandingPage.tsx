@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import appLogoUrl from '../assets/dr3editor_logo.png';
 import { changelogEntries } from '../data/changelog';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 
 interface ExampleOption {
   id: string;
@@ -64,7 +64,38 @@ export default function LandingPage({
   const [activeInfoTab, setActiveInfoTab] = React.useState<InfoTab>('about');
   const [isViewportNoticeDismissed, setIsViewportNoticeDismissed] = React.useState(false);
   const [shouldShowViewportNotice, setShouldShowViewportNotice] = React.useState(false);
-  const text = translations;
+  const [isImportDragOver, setIsImportDragOver] = React.useState(false);
+  const text = useTranslations();
+
+  const handleImportDragOver = (event: React.DragEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!isImportDragOver) setIsImportDragOver(true);
+  };
+
+  const handleImportDragLeave = (event: React.DragEvent<HTMLButtonElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setIsImportDragOver(false);
+    }
+  };
+
+  const handleImportDrop = (event: React.DragEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    setIsImportDragOver(false);
+    const droppedFiles = event.dataTransfer.files;
+    if (!droppedFiles || droppedFiles.length === 0) return;
+    const input = fileInputRef.current;
+    if (!input) return;
+    const transfer = new DataTransfer();
+    for (let i = 0; i < droppedFiles.length; i += 1) {
+      transfer.items.add(droppedFiles[i]);
+    }
+    input.files = transfer.files;
+    onFileChange({
+      target: input,
+      currentTarget: input,
+    } as React.ChangeEvent<HTMLInputElement>);
+  };
 
   React.useEffect(() => {
     const mobileViewportQuery = window.matchMedia('(hover: none) and (pointer: coarse)');
@@ -119,7 +150,14 @@ export default function LandingPage({
 
                 <button
                   onClick={onImportClick}
-                  className="group flex min-h-24 cursor-pointer items-center gap-4 rounded-xl border border-white/10 bg-neutral-950/50 px-5 py-4 text-left transition-[background-color,border-color,transform] hover:-translate-y-0.5 hover:border-white/25 hover:bg-white/[0.1] active:translate-y-0"
+                  onDragOver={handleImportDragOver}
+                  onDragLeave={handleImportDragLeave}
+                  onDrop={handleImportDrop}
+                  className={`group flex min-h-24 cursor-pointer items-center gap-4 rounded-xl border px-5 py-4 text-left transition-[background-color,border-color,transform] hover:-translate-y-0.5 active:translate-y-0 ${
+                    isImportDragOver
+                      ? 'border-indigo-400 bg-indigo-500/15 ring-1 ring-indigo-400/50'
+                      : 'border-white/10 bg-neutral-950/50 hover:border-white/25 hover:bg-white/[0.1]'
+                  }`}
                 >
                   <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-white/10 text-neutral-200 transition-transform group-hover:scale-105">
                     <Upload className="h-6 w-6" />
@@ -233,7 +271,7 @@ export default function LandingPage({
                 ) : activeInfoTab === 'source' ? (
                   <div className="flex h-full flex-col gap-5 overflow-y-auto pr-2">
                     <a
-                      href="https://github.com/swordalt/dancerail3-editor"
+                      href="https://github.com/swordalt/DR3Editor"
                       target="_blank"
                       rel="noreferrer"
                       className="group flex items-center gap-4 rounded-xl border border-white/10 bg-neutral-950/50 px-5 py-4 text-left transition-colors hover:border-white/25 hover:bg-white/[0.1]"

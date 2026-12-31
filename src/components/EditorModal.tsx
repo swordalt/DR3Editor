@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import type { EditorFormData } from '../types/editorTypes';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 import {
   dialogFooterClassName,
   dialogHeaderClassName,
@@ -47,7 +47,7 @@ export default function EditorModal({
 }: EditorModalProps) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const illustrationInputRef = React.useRef<HTMLInputElement>(null);
-  const text = translations;
+  const text = useTranslations();
   const overlayMotionProps = getOverlayMotionProps(isAnimationDisabled);
   const dialogMotionProps = getDialogMotionProps(isAnimationDisabled);
   const isConfirmDisabled = isConfirming || hasInvalidMetadataFields(getInvalidMetadataFields(formData));
@@ -58,7 +58,9 @@ export default function EditorModal({
     setFormData({ ...formData, [field]: stripInputWhitespace(formData[field]) });
   };
   const commitValidatedMetadataField = (field: MetadataField) => {
-    sanitizeMetadataField(field);
+    if (field !== 'songFile') {
+      sanitizeMetadataField(field);
+    }
     showMetadataFieldValidation(field);
   };
 

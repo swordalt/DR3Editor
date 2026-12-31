@@ -6,13 +6,14 @@ import EditorFilePreviewModal from './components/EditorFilePreviewModal';
 import type { NoteMultiEditCondition, NoteMultiEditRequest, NoteMultiEditResult } from './components/EditorNoteMultiEditModal';
 import type { CameraRotationToolRequest, CameraRotationToolResult } from './components/EditorCameraRotationToolModal';
 import { formatCameraRotationAngle, sampleCameraRotationEvents } from './editor/cameraRotationEvents';
-import { NOTE_TYPES, AVAILABLE_NOTE_TYPES, HOLD_CONNECTOR_TYPES, HOLD_CENTER_TYPES, HOLD_END_TYPES, HOLD_START_TYPES, UNKNOWN_NOTE_TYPE, canTypeHaveParent, getConnectorFill, shouldOmitParentForType } from './constants/editorConstants';
+import { NOTE_TYPES, AVAILABLE_NOTE_TYPES, HOLD_CONNECTOR_TYPES, HOLD_CENTER_TYPES, HOLD_END_TYPES, HOLD_START_TYPES, UNKNOWN_NOTE_TYPE, canTypeHaveParent, getConnectorFill, getEditorNumberedNoteLabel, isArrowFlickType, shouldOmitParentForType } from './constants/editorConstants';
 import type { BpmChange, EditorFormData, EditorMode, Note, ProjectData, SelectionBox, SpeedChange, TimedBpmChange } from './types/editorTypes';
 import type { ExportFormat } from './types/exportTypes';
 import { createExportZipInWorker, warmExportWorker } from './utils/exportWorkerClient';
 import { convertAudioFileToOgg, isOggAudioFile } from './utils/audioOggConversion';
 import { buildLevelText, parseValidatedLevelText } from './utils/levelFormat';
-import { SongClock } from './editor/songClock';
+import { SongClock, type SongEffectChart } from './editor/songClock';
+import { parseChart, prepareChart } from './viewer3d/chart.js';
 import {
   MAX_OPERATION_HISTORY_ENTRIES,
   type OperationHistoryEntry,
@@ -109,7 +110,7 @@ import {
   type TutorialOperation,
   type TutorialObjective,
 } from './editor/tutorial';
-import { formatTranslation, translations, type LanguageCode } from './lang';
+import { formatTranslation, setActiveLanguage, useTranslations, type LanguageCode } from './lang';
 
 type ExportRunResult = 'complete' | 'cancelled' | 'failed';
 
@@ -141,7 +142,6 @@ const clampNoteLaneToBounds = (lane: number, width: number) => {
   return Math.max(0, Math.min(maximumLane, lane));
 };
 
-const text = translations;
 const EDITOR_NOTE_JUDGEMENT_OVERLAY_DURATION_SECONDS = 0.25;
 const EDITOR_NOTE_JUDGEMENT_OVERLAY_MAX_ALPHA = 0.75;
 
@@ -234,13 +234,6 @@ const getNativeHoldConnectorSpriteColors = (connectorType: number) => (
   NATIVE_HOLD_CONNECTOR_SPRITE_COLORS[connectorType]
   || { body: '#636363', outline: '#ffffff' }
 );
-const isArrowFlickType = (type: number) => type >= 13 && type <= 16;
-const EDITOR_NUMBERED_NOTE_LABELS: Record<number, string> = {
-  25: '2',
-  26: '3',
-  27: '4',
-};
-const getEditorNumberedNoteLabel = (type: number) => EDITOR_NUMBERED_NOTE_LABELS[type];
 
 const findFirstBeatIndexedEntry = <T,>(entries: BeatIndexedEntry<T>[], beat: number) => {
   let low = 0;
@@ -294,6 +287,7 @@ export default function Editor({
   setOffset,
   onImportLoadStatusChange,
 }: EditorProps) {
+  const text = useTranslations();
   const initialEditorSettings = useMemo(loadEditorSettings, []);
   const [tutorialSession, setTutorialSession] = useState(() => (
     isTutorial ? createTutorialSession() : null
@@ -499,6 +493,7 @@ export default function Editor({
   };
 
   useEffect(() => {
+    setActiveLanguage(language);
     saveEditorSettings({
       language,
       isExitWarningEnabled,
@@ -747,6 +742,7 @@ export default function Editor({
         // WebAudio unavailable
       }
     }
+    void songClockRef.current?.initFilters();
     return () => {
       songClockRef.current?.dispose();
       songClockRef.current = null;
@@ -824,14 +820,15 @@ export default function Editor({
 
     const clock = songClockRef.current;
     const offsetSeconds = getCalibratedOffsetInSeconds(offset, audioCalibrationMsRef.current);
+    const liveChartTime = isPreviewModeRef.current && clock?.isPlaying ? clock.getTime() : chartTime;
     const setText = (ref: React.RefObject<HTMLSpanElement | null>, value: string) => {
       if (ref.current) {
         ref.current.textContent = value;
       }
     };
 
-    setText(devStatsRefs.chartTime, `${chartTime.toFixed(3)}s`);
-    setText(devStatsRefs.measure, formatTimelineMeasureProgress(chartTime));
+    setText(devStatsRefs.chartTime, `${liveChartTime.toFixed(3)}s`);
+    setText(devStatsRefs.measure, formatTimelineMeasureProgress(liveChartTime));
     const mediaTime = clock ? clock.getTime() - offsetSeconds : null;
     setText(devStatsRefs.mediaTime, mediaTime === null ? '-' : `${mediaTime.toFixed(3)}s`);
 
@@ -841,7 +838,7 @@ export default function Editor({
     if (mediaTime === null || !clock?.isPlaying) {
       setText(devStatsRefs.syncDrift, '-');
     } else {
-      const driftMs = (chartTime - (mediaTime + offsetSeconds)) * 1000;
+      const driftMs = (liveChartTime - (mediaTime + offsetSeconds)) * 1000;
       setText(devStatsRefs.syncDrift, `${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms`);
     }
     setText(devStatsRefs.playbackSpeed, `${stateRef.current.playbackSpeed}x`);
@@ -859,8 +856,8 @@ export default function Editor({
       return () => window.cancelIdleCallback(idleCallbackId);
     }
 
-    const timeoutId = window.setTimeout(warmWorker, 250);
-    return () => window.clearTimeout(timeoutId);
+    const timeoutId = globalThis.setTimeout(warmWorker, 250);
+    return () => globalThis.clearTimeout(timeoutId);
   }, []);
 
   // Music runs through the song clock's gain node; its output latency is compensated in
@@ -900,6 +897,14 @@ export default function Editor({
       renderedObjectsRef.current = 0;
     }
   }, [isFpsCounterHovered]);
+
+  useEffect(() => {
+    if (!isDevModeEnabled || !isFpsCounterHovered) return;
+    const tick = () => updateDevStats(stateRef.current.currentTime);
+    tick();
+    const intervalId = window.setInterval(tick, 100);
+    return () => window.clearInterval(intervalId);
+  }, [isDevModeEnabled, isFpsCounterHovered, isPreviewMode, offset]);
 
   useEffect(() => {
     shouldUpdateLiveStatsRef.current = shouldShowChartStatistics;
@@ -1785,7 +1790,7 @@ export default function Editor({
     gain.gain.value = getHitSoundVolume(soundUrl, tapSoundVolume, flickSoundVolume);
     source.buffer = buffer;
     source.connect(gain);
-    gain.connect(context.destination);
+    gain.connect(songClockRef.current?.fxGain ?? context.destination);
 
     activeHitSounds.current.add(source);
     source.onended = () => {
@@ -2181,7 +2186,17 @@ export default function Editor({
     );
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
+      const target = e.target;
+      const isTextEditableTarget = (
+        target instanceof HTMLTextAreaElement
+        || target instanceof HTMLSelectElement
+        || (target instanceof HTMLElement && target.isContentEditable)
+        || (
+          target instanceof HTMLInputElement
+          && !['range', 'checkbox', 'radio', 'button', 'submit', 'reset'].includes(target.type)
+        )
+      );
+      if (isTextEditableTarget) return;
 
       const key = e.key.toLowerCase();
       const canUseAnyKeyboardShortcut = canUseTutorialOperation('keyboardShortcuts');
@@ -2312,7 +2327,7 @@ export default function Editor({
             id: nextId,
             time: getTimeFromTimepos(pasteTimepos + copiedTimepos - baseTimepos),
             lane: shouldMirrorPaste
-              ? getMirroredNoteLane(note)
+              ? getMirroredNoteLane(note as Note)
               : note.lane,
             parentId: nextParentId,
           };
@@ -2868,7 +2883,7 @@ export default function Editor({
     };
 
     // Queue BPM/Time Signature change indicators on the right side.
-    getBeatIndexedEntriesInRange(bpmIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: changeBeat, change, id }) => {
+    getBeatIndexedEntriesInRange(bpmIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: changeBeat, change, id }: any) => {
       const y = hitLineY - (changeBeat - currentBeat) * pixelsPerBeat;
 
       if (y > 0 && y < height) {
@@ -2881,7 +2896,7 @@ export default function Editor({
     });
 
     // Queue speed change indicators above BPM changes at the same time position.
-    getBeatIndexedEntriesInRange(speedIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: scBeat, change: sc, id }) => {
+    getBeatIndexedEntriesInRange(speedIndicatorEntries, visibleStartBeat, visibleEndBeat).forEach(({ beat: scBeat, change: sc, id }: any) => {
       const y = hitLineY - (scBeat - currentBeat) * pixelsPerBeat;
 
       if (y > 0 && y < height) {
@@ -3463,7 +3478,7 @@ export default function Editor({
             return;
           }
 
-          const parentEntry = copiedPreviewNoteById.get(note.parentId);
+          const parentEntry = copiedPreviewNoteById.get(note.parentId) as { note: Note; previewY: number } | undefined;
           if (!parentEntry) {
             return;
           }
@@ -4321,7 +4336,7 @@ export default function Editor({
   const getExportFileHandle = async (
     suggestedName: string,
     errorLabel: string,
-    fileType = {
+    fileType: { description: string; accept: Record<string, string[]> } = {
       description: text.editor.zipArchive,
       accept: { 'application/zip': ['.zip'] },
     },
@@ -4785,7 +4800,7 @@ export default function Editor({
         ? { ...note, time: pendingUpdate.time, lane: pendingUpdate.lane }
         : note
     ));
-    const sourceNotesById = new Map(sourceNotes.map(note => [note.id, note]));
+    const sourceNotesById = new Map<number, Note>(sourceNotes.map(note => [note.id, note]));
     const startNote = sourceNotesById.get(startId);
     const endNote = sourceNotesById.get(endId);
 
@@ -6442,11 +6457,58 @@ export default function Editor({
       : stateRef.current.currentTime;
     return (playbackTime - getOffsetInSeconds(stateRef.current.offset)) * 1000;
   }, []);
+  const getViewer3DAnalyser = useCallback(() => songClockRef.current?.spectrumAnalyser ?? null, []);
+  const effectChartRef = useRef<{ revision: unknown; chart: SongEffectChart | null }>({ revision: undefined, chart: null });
+  const effectLevelsRef = useRef({
+    eq: viewer3DSettings.effectParamEQLevel,
+    gater: viewer3DSettings.effectGater,
+  });
+  useEffect(() => {
+    const clock = songClockRef.current;
+    if (!clock || !projectData || !songBuffer) {
+      effectChartRef.current = { revision: undefined, chart: null };
+      clock?.setChartEffects(null, viewer3DSettings.effectParamEQLevel, viewer3DSettings.effectGater);
+      return;
+    }
+
+    const eq = viewer3DSettings.effectParamEQLevel;
+    const gater = viewer3DSettings.effectGater;
+    const chartChanged = effectChartRef.current.revision !== viewer3DChartRevision;
+    const levelsChanged = effectLevelsRef.current.eq !== eq || effectLevelsRef.current.gater !== gater;
+
+    const timeoutId = window.setTimeout(() => {
+      if (chartChanged || !effectChartRef.current.chart) {
+        try {
+          effectChartRef.current = {
+            revision: viewer3DChartRevision,
+            chart: prepareChart(parseChart(getViewer3DChartText())) as SongEffectChart,
+          };
+        } catch {
+          effectChartRef.current = { revision: viewer3DChartRevision, chart: null };
+        }
+        clock.setChartEffects(effectChartRef.current.chart, eq, gater);
+      } else if (levelsChanged) {
+        clock.setEffectLevels(effectChartRef.current.chart, eq, gater);
+      }
+      effectLevelsRef.current = { eq, gater };
+    }, chartChanged ? 150 : 60);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [
+    getViewer3DChartText,
+    projectData,
+    songBuffer,
+    viewer3DChartRevision,
+    viewer3DSettings.effectGater,
+    viewer3DSettings.effectParamEQLevel,
+  ]);
+
   const isViewer3DPlaying = useCallback(() => stateRef.current.isPlaying, []);
   const viewer3DStageProps = {
     isActive: isPreviewMode && !!projectData,
     getSongMs: getViewer3DSongMs,
     isPlaying: isViewer3DPlaying,
+    getAnalyser: getViewer3DAnalyser,
     getChartText: getViewer3DChartText,
     chartRevision: viewer3DChartRevision,
     chartMeta: viewer3DChartMeta,
@@ -6670,6 +6732,7 @@ export default function Editor({
         onPerformanceStatsMouseEnter={() => {
           shouldCountRenderedObjectsRef.current = true;
           setIsFpsCounterHovered(true);
+          updateDevStats(stateRef.current.currentTime);
           drawGrid();
           updateRenderedObjectsDisplay(true);
         }}

@@ -10,7 +10,7 @@ import { SOUND_URLS } from '../editor/editorAudioAssets';
 import { APPEAR_MODE_P_NSC } from '../editor/editorViewConstants';
 import { formatHistoryNumber } from '../editor/editorHistory';
 import { PREVIEW_NOTE_TEXTURE_URLS } from '../editor/previewNoteSprites';
-import { formatTranslation, translations } from '../lang';
+import { formatTranslation, getTranslations, useTranslations } from '../lang';
 import type { Note } from '../types/editorTypes';
 import {
   dialogFooterClassName,
@@ -228,35 +228,38 @@ const parseNscSpeed = (speed: string | undefined): ParsedNscState => {
   };
 };
 
-const getDefaultPrefabs = (): NscPrefab[] => [
-  {
-    id: 'default-ignore-speed',
-    name: translations.nscTool.defaultPrefabs.ignoreSpeed,
-    keyframes: DEFAULT_KEYFRAMES,
-  },
-  {
-    id: 'default-sudden-appear',
-    name: translations.nscTool.defaultPrefabs.suddenAppear,
-    keyframes: [
-      { timeOffset: 0.5, valueOffset: 0.5 },
-      { timeOffset: 0, valueOffset: 0 },
-    ],
-  },
-  {
-    id: 'default-sudden-rush',
-    name: translations.nscTool.defaultPrefabs.suddenRush,
-    keyframes: [
-      { timeOffset: 0.5, valueOffset: 0.5 },
-      { timeOffset: 0.05, valueOffset: 0.4 },
-      { timeOffset: 0, valueOffset: 0 },
-    ],
-  },
-  {
-    id: 'default-jump-curve',
-    name: translations.nscTool.defaultPrefabs.jumpCurve,
-    keyframes: parseNscSpeed(APPEAR_MODE_P_NSC).keyframes.map(({ timeOffset, valueOffset }) => ({ timeOffset, valueOffset })),
-  },
-];
+const getDefaultPrefabs = (): NscPrefab[] => {
+  const defaultPrefabs = getTranslations().nscTool.defaultPrefabs;
+  return [
+    {
+      id: 'default-ignore-speed',
+      name: defaultPrefabs.ignoreSpeed,
+      keyframes: DEFAULT_KEYFRAMES,
+    },
+    {
+      id: 'default-sudden-appear',
+      name: defaultPrefabs.suddenAppear,
+      keyframes: [
+        { timeOffset: 0.5, valueOffset: 0.5 },
+        { timeOffset: 0, valueOffset: 0 },
+      ],
+    },
+    {
+      id: 'default-sudden-rush',
+      name: defaultPrefabs.suddenRush,
+      keyframes: [
+        { timeOffset: 0.5, valueOffset: 0.5 },
+        { timeOffset: 0.05, valueOffset: 0.4 },
+        { timeOffset: 0, valueOffset: 0 },
+      ],
+    },
+    {
+      id: 'default-jump-curve',
+      name: defaultPrefabs.jumpCurve,
+      keyframes: parseNscSpeed(APPEAR_MODE_P_NSC).keyframes.map(({ timeOffset, valueOffset }) => ({ timeOffset, valueOffset })),
+    },
+  ];
+};
 
 const serializeCurveKeyframes = (keyframes: NscKeyframe[]) => (
   getSortedKeyframes(keyframes)
@@ -374,7 +377,7 @@ const getStoredPrefabs = () => {
 
         return {
           id: prefab.id,
-          name: typeof prefab.name === 'string' ? prefab.name : translations.nscTool.untitledPrefab,
+          name: typeof prefab.name === 'string' ? prefab.name : getTranslations().nscTool.untitledPrefab,
           keyframes,
         };
       })
@@ -401,7 +404,7 @@ export default function EditorNscToolModal({
   getTimeposFromTime,
   updateSelectedNote,
 }: EditorNscToolModalProps) {
-  const text = translations.nscTool;
+  const text = useTranslations().nscTool;
   const [keyframes, setKeyframes] = useState<NscKeyframe[]>(() => getStoredKeyframes() ?? createKeyframes(DEFAULT_KEYFRAMES));
   const [chartValueDraft, setChartValueDraft] = useState(() => serializeCurveKeyframes(getStoredKeyframes() ?? createKeyframes(DEFAULT_KEYFRAMES)));
   const [keyframeInputDrafts, setKeyframeInputDrafts] = useState<Record<string, { timeOffset: string; valueOffset: string }>>({});

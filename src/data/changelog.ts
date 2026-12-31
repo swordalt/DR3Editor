@@ -1,17 +1,21 @@
-import { translations } from '../lang';
+import { getTranslations } from '../lang';
 
 export interface ChangelogEntry {
-  version: string;
-  date: string;
-  changes: readonly string[];
+  readonly version: string;
+  readonly date: string;
+  readonly changes: readonly string[];
 }
 
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
-    version: translations.changelog.preRelease,
-    date: translations.changelog.placeholderDate,
-    changes: [
-      translations.changelog.placeholderChange,
-    ],
+    get version() {
+      return getTranslations().changelog.preRelease;
+    },
+    get date() {
+      return getTranslations().changelog.placeholderDate;
+    },
+    get changes() {
+      return [getTranslations().changelog.placeholderChange];
+    },
   },
 ];

@@ -11,7 +11,7 @@ import EditorNscToolModal from './EditorNscToolModal';
 import EditorNoteMultiEditModal from './EditorNoteMultiEditModal';
 import EditorCameraRotationToolModal from './EditorCameraRotationToolModal';
 import EditorTutorialOverlay from './EditorTutorialOverlay';
-import { translations } from '../lang';
+import { useTranslations } from '../lang';
 import { getActiveTutorialStep, isTutorialRegionFocused } from '../editor/tutorial';
 import type { TutorialRegion } from '../editor/tutorial';
 import {
@@ -94,6 +94,7 @@ export default function EditorLayout(props: any) {
     isExportMenuOpen,
     isPreviewMenuOpen,
     isExportDisabled,
+    noteCount,
     hasExportAudioFile,
     hasExportIncompatibleTimeSignature,
     hasUnsupportedFormattedExportNoteTypes,
@@ -147,7 +148,7 @@ export default function EditorLayout(props: any) {
     setTutorialSession,
     exitTutorial,
   } = props;
-  const text = translations;
+  const text = useTranslations();
   const overlayMotionProps = getOverlayMotionProps(isAnimationDisabled);
   const dialogMotionProps = getDialogMotionProps(isAnimationDisabled);
   const activeTutorialStep = getActiveTutorialStep(tutorialSession);
@@ -324,6 +325,11 @@ export default function EditorLayout(props: any) {
         setFlickSoundVolume={setFlickSoundVolume}
         isDevModeEnabled={isDevModeEnabled}
         onToggleDevMode={onToggleDevMode}
+        isMergeHitEffectsEnabled={viewer3DSettings.mergeHitEffects}
+        onToggleMergeHitEffects={() => setViewer3DSettings((current: any) => ({
+          ...current,
+          mergeHitEffects: !current.mergeHitEffects,
+        }))}
         onBack={onBack}
       />
 
@@ -345,6 +351,7 @@ export default function EditorLayout(props: any) {
           isExportMenuOpen={isExportMenuOpen}
           isPreviewMenuOpen={isPreviewMenuOpen}
           isExportDisabled={isExportDisabled}
+          noteCount={noteCount}
           hasExportAudioFile={hasExportAudioFile}
           hasExportIncompatibleTimeSignature={hasExportIncompatibleTimeSignature}
           hasUnsupportedFormattedExportNoteTypes={hasUnsupportedFormattedExportNoteTypes}
@@ -354,7 +361,6 @@ export default function EditorLayout(props: any) {
           effectiveGridZoom={effectiveGridZoom}
           pixelsPerBeat={pixelsPerBeat}
           playbackSpeed={playbackSpeed}
-          bpmChanges={bpmChanges}
           progressBarRef={progressBarRef}
           timeDisplayRef={timeDisplayRef}
           isDraggingProgress={isDraggingProgress}
